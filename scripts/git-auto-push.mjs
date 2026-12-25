@@ -43,6 +43,8 @@ const logPath = join(gitDirResult.output.trim(), 'auto-push.log');
 const log = (message) => {
   appendFileSync(logPath, `[${new Date().toISOString()}] ${message}\n`);
 };
+// Create the log before measuring its size for the first push attempt.
+appendFileSync(logPath, '');
 
 if (process.env.GIT_AUTO_PUSH === '0') {
   log('Skipped: GIT_AUTO_PUSH=0.');
