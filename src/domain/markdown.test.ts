@@ -46,6 +46,18 @@ describe('Typora Markdown projection', () => {
     expect(renderEntryMarkdown(make({ items: ['做完了'] }))).toContain('**17:25 截止**');
   });
 
+  it('renders an active wait separately from media background and keeps it out of durations', () => {
+    const waiting = make({
+      mode: 'now',
+      items: ['看剧'],
+      background: 'AI 生成完成',
+      backgroundKind: 'waiting'
+    });
+    expect(renderEntryMarkdown(waiting)).toContain('- 看剧\n- 正在等待：AI 生成完成');
+    expect(renderEntryMarkdown(waiting)).not.toContain('背景播放');
+    expect(renderEntryMarkdown(waiting)).not.toMatch(/\d+\s*(分钟|小时)/);
+  });
+
   it('never invents a duration, end time or approximate interval', () => {
     const a = make({ observedAt: new Date(2026, 11, 25, 17, 25).getTime(), items: ['看剧'] }, 'a');
     const b = make({ observedAt: new Date(2026, 11, 25, 18, 31).getTime(), items: ['拿快递'] }, 'b');

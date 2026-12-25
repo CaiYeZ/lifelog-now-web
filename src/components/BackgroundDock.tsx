@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Headphones, Square } from 'lucide-react';
+import { Headphones, Hourglass, Square } from 'lucide-react';
 import { formatClock } from '../domain/time';
+import { BACKGROUND_KIND_LABEL } from '../domain/types';
 import type { LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
 
@@ -28,7 +29,11 @@ export function BackgroundDock({
     try {
       const entry = await api.stopBackground();
       if (entry) {
-        showToast(`${formatClock(entry.observedAt, entry.offsetMinutes)} 截止 · 结束背景播放已记入。`);
+        showToast(
+          `${formatClock(entry.observedAt, entry.offsetMinutes)} 截止 · ${
+            active.kind === 'waiting' ? '结束等待' : '结束背景播放'
+          }已记入。`
+        );
       }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), 'error');
@@ -41,10 +46,14 @@ export function BackgroundDock({
     <div
       className={`background-dock ${hideOnMobileCapture ? 'background-dock-capture' : ''}`}
       role="status"
-      aria-label={`背景播放中：${active.label}`}
+      aria-label={`${BACKGROUND_KIND_LABEL[active.kind]}中：${active.label}`}
     >
-      <span className="background-dock-icon" aria-hidden="true"><Headphones size={17} /></span>
-      <span className="background-dock-label">背景播放中</span>
+      <span className="background-dock-icon" aria-hidden="true">
+        {active.kind === 'waiting' ? <Hourglass size={17} /> : <Headphones size={17} />}
+      </span>
+      <span className="background-dock-label">
+        {active.kind === 'waiting' ? '正在等待中' : '背景播放中'}
+      </span>
       <strong title={active.label}>{active.label}</strong>
       <span className="background-dock-since">{formatClock(active.since, active.offsetMinutes)} 起 · 不计时</span>
       <button type="button" className="background-dock-stop" disabled={stopping} onClick={() => void stop()}>

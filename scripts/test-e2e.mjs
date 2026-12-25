@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import JSZip from 'jszip';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASE = 'http://127.0.0.1:4173/';
+// Always use a dedicated port so a developer preview left running on 4173
+// (possibly with an older in-memory asset snapshot) cannot hide a regression.
+const BASE = 'http://127.0.0.1:4174/';
 const RESULTS = path.join(ROOT, 'test-results');
 fs.mkdirSync(RESULTS, { recursive: true });
 
@@ -31,17 +33,28 @@ async function serverReady() {
 }
 
 let previewProcess = null;
-if (!(await serverReady())) {
-  previewProcess = spawn(
-    process.execPath,
-    [path.join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', '4173', '--strictPort'],
-    { cwd: ROOT, stdio: 'ignore' }
-  );
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    if (await serverReady()) break;
-    await new Promise((resolve) => setTimeout(resolve, 250));
+if (await serverReady()) {
+  throw new Error('端到端测试专用端口 4174 已被占用，请先关闭占用该端口的进程。');
+}
+previewProcess = spawn(
+  process.execPath,
+  [path.join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--host', '127.0.0.1', '--port', '4174', '--strictPort'],
+  { cwd: ROOT, stdio: 'ignore' }
+);
+for (let attempt = 0; attempt < 40; attempt += 1) {
+  if (await serverReady()) break;
+  await new Promise((resolve) => setTimeout(resolve, 250));
+}
+if (!(await serverReady())) throw new Error('预览服务器没有启动。');
+
+function stopPreview() {
+  if (!previewProcess) return;
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(previewProcess.pid), '/T', '/F'], { stdio: 'ignore' });
+  } else {
+    previewProcess.kill('SIGTERM');
   }
-  if (!(await serverReady())) throw new Error('预览服务器没有启动。');
+  previewProcess = null;
 }
 
 const browser = await chromium.launch({ executablePath, headless: true });
@@ -67,6 +80,29 @@ async function noHorizontalOverflow(page, label) {
     client: document.documentElement.clientWidth
   }));
   assert.ok(size.scroll <= size.client, `${label} 有横向溢出：${JSON.stringify(size)}`);
+}
+async function assertReadableTextSizes(page, label) {
+  const tooSmall = await page.evaluate(() => {
+    const found = new Map();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const text = node.textContent?.replace(/\s+/g, ' ').trim();
+      const element = node.parentElement;
+      if (!text || !element || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'OPTION'].includes(element.tagName)) continue;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) continue;
+      const fontSize = parseFloat(style.fontSize);
+      if (fontSize < 11.9) {
+        const key = `${fontSize}|${element.tagName}.${String(element.className).slice(0, 50)}|${text.slice(0, 24)}`;
+        found.set(key, { fontSize, text: text.slice(0, 24), className: String(element.className).slice(0, 60) });
+      }
+    }
+    return [...found.values()].slice(0, 20);
+  });
+  assert.deepEqual(tooSmall, [], `${label} 仍有小于 12px 的可见文字：${JSON.stringify(tooSmall)}`);
 }
 
 try {
@@ -108,6 +144,7 @@ try {
   assert.equal(await page.locator('.sidebar').evaluate((el) => getComputedStyle(el).display), 'none');
   assert.equal(await page.locator('.mobile-nav').evaluate((el) => getComputedStyle(el).display), 'grid');
   await noHorizontalOverflow(page, '手机空白页');
+  await assertReadableTextSizes(page, '手机落笔页');
   await page.screenshot({ path: path.join(RESULTS, 'mobile-empty.png'), fullPage: true });
   pass('手机布局生效，空白页无横向溢出');
 
@@ -124,6 +161,15 @@ try {
   assert.match(await cards.first().innerText(), /吃午饭\(卤肉饭\)/);
   assert.match(await cards.first().innerText(), /希望以后不再漏掉细节/);
   assert.equal(await cards.first().locator('.entry-items li').count(), 2);
+  const timelineLabelSizes = await cards.first().evaluate((card) => {
+    const fontSize = (selector) => parseFloat(getComputedStyle(card.querySelector(selector)).fontSize);
+    return {
+      mode: fontSize('.mode-badge'),
+      location: fontSize('.location-badge')
+    };
+  });
+  assert.ok(timelineLabelSizes.mode >= 12, `模式标签字号应至少 12px：${timelineLabelSizes.mode}`);
+  assert.ok(timelineLabelSizes.location >= 12, `地点标签字号应至少 12px：${timelineLabelSizes.location}`);
   assert.equal(await page.locator('#items-input').inputValue(), '');
   assert.equal(await page.locator('#note-input').inputValue(), '');
   assert.equal(await page.locator('#location-input').inputValue(), '株洲');
@@ -137,8 +183,18 @@ try {
   assert.match(await page.locator('.timeline-item').first().innerText(), /吃午饭\(卤肉饭\)/);
   pass('保存后进行普通刷新也能直接恢复页面与记录，无需强制刷新');
 
-  // Frequent matters sit directly above the input: one tap adds, another removes.
+  // Shortcuts are created by the user, never inferred from saved frequency.
+  assert.equal(
+    await page.locator('.quick-chip:not(.quick-chip-manage)').filter({ hasText: '吃午饭(卤肉饭)' }).count(),
+    0
+  );
+  await page.locator('.quick-chip-manage').click();
+  await page.locator('#quick-item-input').fill('吃午饭(卤肉饭)');
+  await page.locator('.quick-manage-add').getByRole('button', { name: '添加', exact: true }).click();
   const lunchChip = page.locator('.quick-chip').filter({ hasText: '吃午饭(卤肉饭)' }).first();
+  await lunchChip.waitFor();
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await lunchChip.waitFor();
   await lunchChip.click();
   assert.equal(await page.locator('#items-input').inputValue(), '吃午饭(卤肉饭)');
@@ -146,7 +202,8 @@ try {
   await lunchChip.click();
   assert.equal(await page.locator('#items-input').inputValue(), '');
   assert.equal(await lunchChip.getAttribute('aria-pressed'), 'false');
-  pass('常写事项就在输入框上方，可一点加入、再点移出');
+  assert.equal(await page.locator('.quick-chip:not(.quick-chip-manage)').count(), 1);
+  pass('常写只显示用户亲手创建的事项，刷新后保留；点一下加入、再点移出，不自行从日志生成');
 
   // An unfinished observation must survive a refresh, including its time mode
   // and background field, instead of losing details the user was in the middle of typing.
@@ -179,8 +236,8 @@ try {
   await toast(page, '此刻');
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 2);
-  assert.match(await cards.last().innerText(), /此刻/);
-  assert.match(await cards.last().innerText(), /背景播放：看《一起同过窗 2》/);
+  assert.match(await cards.first().innerText(), /此刻/);
+  assert.match(await cards.first().innerText(), /背景播放：看《一起同过窗 2》/);
   assert.equal(await page.locator('.mode-tab-cutoff').getAttribute('aria-selected'), 'true');
   await page.locator('.active-background-card').waitFor();
   assert.match(await page.locator('.active-background-card').innerText(), /看《一起同过窗 2》/);
@@ -196,12 +253,31 @@ try {
   await toast(page, '截止');
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 3);
-  const takeaway = cards.last();
+  const takeaway = cards.first();
   assert.equal(await takeaway.locator('.entry-background').count(), 0);
   assert.equal(await takeaway.locator('.entry-items li').count(), 1);
   assert.equal(await page.locator('.timeline-item .entry-background').count(), 1);
   await page.locator('.active-background-card').waitFor();
   pass('新增其他事项时不会复制背景，也不把它算进新记录；背景仍保持为当前状态');
+
+  // The capture-page timeline defaults to newest first and remembers a user's choice.
+  cards = page.locator('.timeline-item');
+  assert.match(await cards.first().innerText(), /拿外卖/);
+  assert.match(await cards.last().innerText(), /吃午饭/);
+  const orderToggle = page.locator('.timeline-order-toggle');
+  assert.match(await orderToggle.innerText(), /最新在上/);
+  await orderToggle.click();
+  assert.match(await orderToggle.innerText(), /最早在上/);
+  assert.match(await cards.first().innerText(), /吃午饭/);
+  assert.match(await cards.last().innerText(), /拿外卖/);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  assert.match(await page.locator('.timeline-order-toggle').innerText(), /最早在上/);
+  assert.match(await page.locator('.timeline-item').first().innerText(), /吃午饭/);
+  await page.locator('.timeline-order-toggle').click();
+  assert.match(await page.locator('.timeline-order-toggle').innerText(), /最新在上/);
+  assert.match(await page.locator('.timeline-item').first().innerText(), /拿外卖/);
+  pass('落笔时间线默认最新在上，可切换为最早在上；选择在刷新后保留');
 
   await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
   await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
@@ -226,8 +302,8 @@ try {
   await toast(page, '开始');
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 5);
-  assert.match(await cards.last().innerText(), /开始读一本书/);
-  assert.match(await cards.last().locator('.mode-badge').innerText(), /^开始$/);
+  assert.match(await cards.first().innerText(), /开始读一本书/);
+  assert.match(await cards.first().locator('.mode-badge').innerText(), /^开始$/);
   assert.equal(await page.locator('.mode-tab-cutoff').getAttribute('aria-selected'), 'true');
   pass('开始式单独保留；保存后自动回到最常用的截止模式，减少下次记错模式');
 
@@ -238,15 +314,17 @@ try {
   await toast(page, '截止');
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 6);
-  await cards.last().getByRole('button', { name: '删除', exact: true }).click();
-  await cards.last().locator('.danger-button').click();
+  await cards.first().getByRole('button', { name: '删除', exact: true }).click();
+  await cards.first().locator('.danger-button').click();
   await toast(page, '这一条已删除');
   assert.equal(await page.locator('.timeline-item').count(), 5);
   assert.ok(!(await page.locator('.timeline').innerText()).includes('临时删除测试'));
   pass('删除需二次确认，确认后从时间线消失');
 
-  const first = page.locator('.timeline-item').first();
+  let first = page.locator('.timeline-item').filter({ hasText: '吃午饭(卤肉饭)' });
+  const editedEntryId = await first.locator('.timeline-card').getAttribute('id');
   await first.getByRole('button', { name: '改文字', exact: true }).click();
+  first = page.locator(`#${editedEntryId}`);
   await first.locator('.edit-form textarea').first().fill('睡觉\n吃午饭(牛肉饭)');
   await first.locator('.edit-form .primary-button').click();
   await toast(page, '文字已更新');
@@ -255,6 +333,10 @@ try {
   assert.match(await first.locator('.mode-badge').innerText(), /^截止$/);
   await first.getByRole('button', { name: /历史 1/ }).click();
   assert.match(await first.locator('.history-panel').innerText(), /卤肉饭/);
+  const diff = first.locator('.revision-diff');
+  await diff.waitFor();
+  assert.equal(await diff.locator('.revision-diff-line.is-added').filter({ hasText: '吃午饭(牛肉饭)' }).count(), 1);
+  assert.equal(await diff.locator('.revision-diff-line.is-removed').filter({ hasText: '吃午饭(卤肉饭)' }).count(), 1);
   await first.locator('.history-panel .history-version .text-button').first().click();
   await toast(page, '旧版本的内容已恢复');
   assert.match(await first.innerText(), /卤肉饭/);
@@ -295,8 +377,8 @@ try {
   assert.match(bodyOffline, /在外面的细节，当场记下/);
   assert.equal(await page.locator('.timeline-item').count(), 6);
   assert.equal(await page.evaluate(() => localStorage.getItem('lifelog.dirty.v1')), '1');
-  assert.match(await page.locator('.timeline-item').last().locator('.entry-time').innerText(), /^\d{2}:\d{2}$/);
-  assert.ok(offlineClock.includes(await page.locator('.timeline-item').last().locator('.entry-time').innerText()));
+  assert.match(await page.locator('.timeline-item').first().locator('.entry-time').innerText(), /^\d{2}:\d{2}$/);
+  assert.ok(offlineClock.includes(await page.locator('.timeline-item').first().locator('.entry-time').innerText()));
   await mobile.setOffline(false);
   await page.waitForFunction(() => navigator.onLine);
   pass('飞行模式下写入成功；彻底关闭页面再离线打开，记录、文字和原始时分都还在');
@@ -362,18 +444,55 @@ try {
   await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   assert.equal(await desktopPage.evaluate(() => document.activeElement?.id), 'items-input');
   assert.equal(await desktopPage.locator('.timeline-item').count(), 6);
+  const restoredPreferences = await desktopPage.evaluate(() => ({
+    quickItems: JSON.parse(localStorage.getItem('lifelog.quickItems.v1') ?? '[]'),
+    order: localStorage.getItem('lifelog.captureTimelineOrder.v1'),
+    backgroundKind: localStorage.getItem('lifelog.lastBackgroundKind.v1')
+  }));
+  assert.deepEqual(restoredPreferences.quickItems, ['吃午饭(卤肉饭)']);
+  assert.equal(restoredPreferences.order, 'newest');
+  assert.equal(restoredPreferences.backgroundKind, 'media');
+  assert.equal(await desktopPage.locator('.quick-chip:not(.quick-chip-manage)').filter({ hasText: '吃午饭(卤肉饭)' }).count(), 1);
   assert.ok((await desktopPage.locator('.timeline').innerText()).includes('卤肉饭'));
   assert.ok(!(await desktopPage.locator('.timeline').innerText()).includes('临时删除测试'));
   await noHorizontalOverflow(desktopPage, '电脑页面');
+  await assertReadableTextSizes(desktopPage, '电脑落笔与时间线');
   await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-populated.png'), fullPage: true });
   pass('全新浏览器只靠备份就恢复了记录、历史、删除状态与正确时分');
 
   await desktopPage.locator('.side-nav-item').filter({ hasText: '重读' }).click();
   await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
+  assert.equal(await desktopPage.locator('.year-card').count(), 0);
+  const decemberCard = desktopPage.locator('.month-card[aria-controls="month-days-2026-12"]');
+  await decemberCard.waitFor();
+  assert.equal(await decemberCard.getAttribute('aria-expanded'), 'false');
+  assert.equal(await desktopPage.locator('.day-card').count(), 0);
+  await decemberCard.click();
+  await desktopPage.waitForFunction(() =>
+    document.querySelector('.month-card[aria-controls="month-days-2026-12"]')?.getAttribute('aria-expanded') === 'true'
+  );
+  assert.equal(await decemberCard.getAttribute('aria-expanded'), 'true');
+  await desktopPage.locator('.day-card').first().waitFor();
+  await desktopPage.waitForFunction(() => {
+    const active = document.activeElement;
+    return active?.classList.contains('day-card') &&
+      Boolean(active.closest('.month-days-panel'));
+  });
+  const focusedDayCardBox = await desktopPage.evaluate(() => {
+    const rect = document.activeElement.getBoundingClientRect();
+    return { top: rect.top, bottom: rect.bottom, viewport: window.innerHeight };
+  });
+  assert.ok(
+    focusedDayCardBox.top >= 0 && focusedDayCardBox.bottom <= focusedDayCardBox.viewport,
+    `聚焦后的日卡应完整进入视口：${JSON.stringify(focusedDayCardBox)}`
+  );
+  pass('重读页的月份默认收起为月卡；只有一年时不显示年卡，点击月份展开日卡并自动聚焦到第一张日卡');
   assert.ok((await desktopPage.locator('.day-card').count()) >= 1);
   const dayCardText = await desktopPage.locator('.day-card').first().innerText();
   assert.match(dayCardText, /6 笔记录/);
   await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-review.png'), fullPage: true });
+  await decemberCard.click();
+  assert.equal(await desktopPage.locator('.day-card').count(), 0);
   await desktopPage.getByPlaceholder('搜一个词，回到那一天…').fill('奶茶');
   await desktopPage.locator('.search-result-card').waitFor();
   assert.equal(await desktopPage.locator('.search-result-card').count(), 1);
@@ -381,12 +500,319 @@ try {
   await desktopPage.locator('.search-result-card').click();
   await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   assert.match(await desktopPage.locator('.timeline').innerText(), /离线时买的奶茶/);
+  await desktopPage.locator('.timeline-card.is-search-hit mark').filter({ hasText: '奶茶' }).waitFor();
+  await desktopPage.goBack();
+  await desktopPage.getByPlaceholder('搜一个词，回到那一天…').waitFor();
+  assert.equal(await desktopPage.getByPlaceholder('搜一个词，回到那一天…').inputValue(), '奶茶');
+  await desktopPage.getByPlaceholder('搜一个词，回到那一天…').fill('');
   pass('重读页按天归档，可搜索原文并回到发生的那一天');
+
+  console.log('\n[7] Markdown 链接与购物平台快捷输入');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await desktopPage.locator('#location-input').focus();
+  const recentLocationChip = desktopPage.locator('#recent-location-suggestions button').filter({ hasText: '株洲' });
+  await recentLocationChip.waitFor();
+  await recentLocationChip.click();
+  assert.equal(await desktopPage.locator('#location-input').inputValue(), '株洲');
+  pass('地点输入框可一键选择最近使用过的地点，减少重复输入和同地异写');
+  await desktopPage.locator('#items-input').fill('');
+  await desktopPage.locator('.inline-tool-button').first().click();
+  const linkHelper = desktopPage.locator('.link-helper');
+  await linkHelper.locator('input').nth(0).fill('示例链接');
+  await linkHelper.locator('input').nth(1).fill('example.com/path');
+  await linkHelper.getByRole('button', { name: '插入链接' }).click();
+  assert.equal(await desktopPage.locator('#items-input').inputValue(), '[示例链接](https://example.com/path)');
+  await desktopPage.locator('#items-input').fill('');
+  pass('链接助手把文字与地址写成可编辑的 Markdown，并为省略协议的地址补上 https://');
+
+  await desktopPage.locator('.inline-tool-button').first().click();
+  let commonHelper = desktopPage.locator('.link-helper');
+  await commonHelper.locator('input').nth(0).fill('常用示例');
+  await commonHelper.locator('input').nth(1).fill('https://example.com/common');
+  await commonHelper.getByRole('button', { name: '存为常用' }).click();
+  await commonHelper.locator('.link-helper-notice').filter({ hasText: '已把「常用示例」存为常用链接' }).waitFor();
+  await commonHelper.locator('.link-helper-actions').getByRole('button', { name: '取消', exact: true }).click();
+  await desktopPage.reload({ waitUntil: 'networkidle' });
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await desktopPage.locator('.inline-tool-button').first().click();
+  commonHelper = desktopPage.locator('.link-helper');
+  const commonExample = commonHelper.locator('.common-link-item').filter({ hasText: '常用示例' });
+  await commonExample.waitFor();
+  assert.equal(await commonExample.locator('a').getAttribute('href'), 'https://example.com/common');
+  assert.equal(await commonExample.locator('a').getAttribute('target'), '_blank');
+  await commonExample.locator('.common-link-edit').click();
+  assert.equal(await commonHelper.locator('input').nth(0).inputValue(), '常用示例');
+  assert.equal(await commonHelper.locator('input').nth(1).inputValue(), 'https://example.com/common');
+  await commonHelper.locator('input').nth(0).fill('常用入口');
+  await commonHelper.locator('input').nth(1).fill('https://example.com/common-updated');
+  await commonHelper.getByRole('button', { name: '保存修改' }).click();
+  await commonHelper.locator('.link-helper-notice').filter({ hasText: '已更新常用链接「常用入口」' }).waitFor();
+  const editedCommon = commonHelper.locator('.common-link-item').filter({ hasText: '常用入口' });
+  await editedCommon.waitFor();
+  assert.equal(await editedCommon.locator('a').getAttribute('href'), 'https://example.com/common-updated');
+  assert.equal(await commonHelper.locator('.common-link-item').filter({ hasText: '常用示例' }).count(), 0);
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-common-links.png'), fullPage: true });
+  await editedCommon.locator('.common-link-insert').click();
+  assert.equal(await desktopPage.locator('#items-input').inputValue(), '[常用入口](https://example.com/common-updated)');
+  await desktopPage.locator('#items-input').fill('');
+  pass('常用链接由用户自己保存、修改名称与地址，刷新后仍在；点名称可插入，箭头可直接打开');
+
+  await desktopPage.locator('.shopping-toggle').click();
+  await desktopPage.locator('.shopping-platform').filter({ hasText: '京东' }).click();
+  await desktopPage.locator('#shopping-product-input').fill('牙膏');
+  await desktopPage.locator('#shopping-quantity-input').fill('2');
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-composer-tools.png'), fullPage: true });
+  await desktopPage.locator('.shopping-helper').getByRole('button', { name: '加入输入' }).click();
+  assert.equal(await desktopPage.locator('#items-input').inputValue(), '[京东] 买@牙膏x2');
+  await desktopPage.locator('.composer-card button[type="submit"]').click();
+  await toast(desktopPage, '已保存在本机');
+  const shoppingCard = desktopPage.locator('.timeline-item').filter({ hasText: '买@牙膏x2' });
+  await shoppingCard.waitFor();
+  assert.equal(await shoppingCard.locator('.inline-tag').filter({ hasText: '京东' }).count(), 1);
+  await noHorizontalOverflow(desktopPage, '电脑端加入购物助手后');
+  pass('购物助手把平台、商品与自由数量写成原来的纯文本习惯，并显示为可读标签');
+
+  await desktopPage.locator('#items-input').fill('读@[链接示例](https://example.com/a)');
+  await desktopPage.locator('.composer-card button[type="submit"]').click();
+  await desktopPage.locator('.timeline-item a.inline-link').waitFor();
+  const linkedCard = desktopPage.locator('.timeline-item').filter({ has: desktopPage.locator('a.inline-link') });
+  assert.equal(await linkedCard.locator('a.inline-link').innerText(), '链接示例');
+  assert.equal(await linkedCard.locator('a.inline-link').getAttribute('href'), 'https://example.com/a');
+  assert.equal(await linkedCard.locator('a.inline-link').getAttribute('rel'), 'noopener noreferrer');
+  await linkedCard.getByRole('button', { name: /改文字/ }).click();
+  const linkEditForm = desktopPage.locator('.edit-form');
+  assert.equal(await linkEditForm.locator('textarea').first().inputValue(), '读@[链接示例](https://example.com/a)');
+  await linkEditForm.locator('.edit-actions .soft-button').click();
+  pass('时间线把 Markdown 链接显示成安全可点击的文字，编辑时仍保留原始语法');
+
+  console.log('\n[8] 历史原稿、活力图与日期路由');
+  const legacyBackupPath = path.join(RESULTS, 'e2e-legacy-backup.json');
+  const legacyContent = '@某地\n\n**次日 00:30 截止**\n\n- [原文商品](https://example.com/item) [淘宝] 买@原稿里的商品\n\n> 原文原样保留\n\n- [本地附件](./assets/未授权.png)\n';
+  const legacyTimestamp = Date.now() - 86_400_000;
+  fs.writeFileSync(legacyBackupPath, JSON.stringify({
+    app: 'lifelog-now',
+    schema: 1,
+    exportedAt: Date.now(),
+    entries: [],
+    legacyDocuments: [
+      {
+        id: 'legacy-2026-12-24',
+        dayKey: '2026-12-24',
+        sourcePath: '2026-12/2026-12-24.md',
+        content: legacyContent,
+        contentHash: 'synthetic-legacy-hash-for-e2e',
+        importedAt: legacyTimestamp,
+        history: []
+      },
+      {
+        id: 'legacy-2025-12-31',
+        dayKey: '2025-12-31',
+        sourcePath: '2025-12/2025-12-31.md',
+        content: '**21:00 截止**\n\n- 旧年的原稿\n',
+        contentHash: 'synthetic-legacy-hash-2025',
+        importedAt: legacyTimestamp,
+        history: []
+      }
+    ]
+  }));
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '设置' }).click();
+  await desktopPage.locator('input[type="file"]').setInputFiles(legacyBackupPath);
+  await toast(desktopPage, '历史原稿新增 2');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '重读' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
+  assert.ok((await desktopPage.locator('.activity-card').innerText()).includes('个时间块'));
+  assert.equal(await desktopPage.locator('.year-card').count(), 2);
+  assert.equal(await desktopPage.locator('.month-grid').count(), 2);
+  assert.equal(await desktopPage.locator('.month-card').count(), 24);
+  assert.equal(await desktopPage.locator('.month-card.is-empty').count(), 22);
+  assert.equal(await desktopPage.locator('.month-card[aria-expanded="true"]').count(), 0);
+  const year2025 = desktopPage.locator('.year-card').filter({ hasText: '2025' });
+  await year2025.click();
+  assert.equal(await year2025.getAttribute('aria-expanded'), 'false');
+  assert.equal(await desktopPage.locator('.month-card[aria-controls="month-days-2025-12"]').count(), 0);
+  await year2025.click();
+  await desktopPage.locator('.month-card[aria-controls="month-days-2025-12"]').waitFor();
+  pass('有多年的记录时出现年卡，可整年收起/展开；每个月的日卡默认收起');
+  const locationFilterSelect = desktopPage.locator('.location-filter select');
+  await locationFilterSelect.selectOption('某地');
+  await desktopPage.locator('.month-card[aria-controls="month-days-2026-12"]').waitFor();
+  assert.equal(await desktopPage.locator('.year-card').count(), 0);
+  assert.equal(await desktopPage.locator('.month-card.is-empty').count(), 11);
+  await desktopPage.locator('.month-card[aria-controls="month-days-2026-12"]').click();
+  const filteredDayCards = desktopPage.locator('.month-days-panel .day-card');
+  await filteredDayCards.first().waitFor();
+  assert.equal(await filteredDayCards.count(), 1);
+  assert.match(await filteredDayCards.first().innerText(), /历史原稿/);
+  await desktopPage.locator('.review-clear-filters').click();
+  await desktopPage.locator('.year-card').first().waitFor();
+  pass('重读页可按地点筛选，同时筛选新版记录与历史原稿；清除筛选恢复全部年月');
+  const legacyCell = desktopPage.locator('.heatmap-cell[aria-label^="2026年12月24日"]');
+  await legacyCell.waitFor();
+  assert.match(await legacyCell.getAttribute('aria-label'), /留下 1 个时间块/);
+  await legacyCell.click();
+  await desktopPage.locator('.legacy-document').waitFor();
+  const legacyView = desktopPage.locator('.legacy-document');
+  assert.equal(await desktopPage.locator('.day-panel > .timeline .timeline-item').count(), 0);
+  await legacyView.locator('.legacy-content').waitFor();
+  assert.equal(await legacyView.getByRole('button', { name: '适配视图', exact: true }).count(), 0);
+  assert.equal(await legacyView.getByRole('button', { name: '收起原稿', exact: true }).count(), 0);
+  assert.match(await legacyView.innerText(), /次日 00:30 截止/);
+  assert.match(await legacyView.innerText(), /原文原样保留/);
+  assert.equal(await legacyView.locator('a.inline-link').getAttribute('href'), 'https://example.com/item');
+  assert.equal(await legacyView.locator('.inline-tag').filter({ hasText: '淘宝' }).count(), 1);
+  assert.equal(await legacyView.locator('.location-badge').filter({ hasText: '某地' }).count(), 1);
+  await legacyView.locator('.inline-attachment').filter({ hasText: '本地附件' }).click();
+  await legacyView.locator('.attachment-error').waitFor();
+  assert.match(await legacyView.locator('.attachment-error').innerText(), /重新选择一次 Lifelogs 文件夹/);
+  assert.equal(await desktopPage.locator('.day-panel > .timeline .timeline-item').count(), 0);
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-legacy-raw.png'), fullPage: true });
+  assert.match(desktopPage.url(), /#\/today\/2026-12-24$/);
+  await desktopPage.reload({ waitUntil: 'networkidle' });
+  await desktopPage.locator('.legacy-document').waitFor();
+  assert.match(desktopPage.url(), /#\/today\/2026-12-24$/);
+  await desktopPage.goBack();
+  await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
+  assert.equal(await desktopPage.locator('.activity-card').count(), 1);
+  pass('原稿恢复只读原文且没有收起/适配视图；它是空白日期唯一的内容，地点标签、链接和特殊时间都保留');
+
+  await desktopPage.getByPlaceholder('搜一个词，回到那一天…').fill('原文原样');
+  const legacyResult = desktopPage.locator('.search-result-card.is-legacy');
+  await legacyResult.waitFor();
+  assert.equal(await legacyResult.count(), 1);
+  assert.match(await legacyResult.innerText(), /历史原稿/);
+  await legacyResult.click();
+  await desktopPage.locator('.legacy-document').waitFor();
+  assert.match(desktopPage.url(), /#\/today\/2026-12-24$/);
+  await desktopPage.goBack();
+  await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
+  assert.equal(await desktopPage.getByPlaceholder('搜一个词，回到那一天…').inputValue(), '原文原样');
+  assert.match(desktopPage.url(), /#\/review\?q=/);
+  await desktopPage.getByPlaceholder('搜一个词，回到那一天…').fill('');
+  assert.match(desktopPage.url(), /#\/review$/);
+  pass('重读搜索同时覆盖新版记录与历史原稿，并能回到原稿所在的那一天');
+
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-legacy-day.png'), fullPage: true });
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '重读' }).click();
+  await desktopPage.locator('.activity-card').waitFor();
+  const reviewGaps = await desktopPage.evaluate(() => {
+    const hero = document.querySelector('.review-hero')?.getBoundingClientRect();
+    const activity = document.querySelector('.activity-card')?.getBoundingClientRect();
+    const nextHeading = document.querySelector('.archive .year-card, .archive .month-card')?.getBoundingClientRect();
+    return {
+      above: hero && activity ? Math.round(activity.top - hero.bottom) : null,
+      below: activity && nextHeading ? Math.round(nextHeading.top - activity.bottom) : null
+    };
+  });
+  assert.ok(
+    reviewGaps.above !== null &&
+      reviewGaps.below !== null &&
+      Math.abs(reviewGaps.above - reviewGaps.below) <= 1,
+    `活力图上下间隔应一致：${JSON.stringify(reviewGaps)}`
+  );
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-activity.png'), fullPage: true });
+  await page.locator('.mobile-nav-item').filter({ hasText: '重读' }).click();
+  await page.locator('.activity-card').waitFor();
+  assert.equal(await page.locator('.year-card').count(), 0);
+  assert.equal(await page.locator('.month-card:visible').count(), 1);
+  assert.equal(await page.locator('.month-card.is-empty:visible').count(), 0);
+  await noHorizontalOverflow(page, '手机重读与活力图');
+  await page.screenshot({ path: path.join(RESULTS, 'mobile-activity.png'), fullPage: true });
+  pass('电脑与手机都没有因活力图产生页面级横向溢出');
+
+  console.log('\n[8b] 删除历史原稿');
+  await desktopPage.goto(`${BASE}#/today/2026-12-24`, { waitUntil: 'networkidle' });
+  await desktopPage.locator('.legacy-document').waitFor();
+  await desktopPage.locator('.legacy-delete-button').click();
+  assert.match(await desktopPage.locator('.legacy-delete-confirm').innerText(), /删除这份原稿/);
+  await desktopPage.getByRole('button', { name: '确认删除' }).click();
+  await toast(desktopPage, '历史原稿已删除');
+  await desktopPage.locator('.legacy-document').waitFor({ state: 'detached' });
+  assert.equal(await desktopPage.locator('.empty-day').isVisible(), true);
+  await desktopPage.reload({ waitUntil: 'networkidle' });
+  await desktopPage.locator('.empty-day').waitFor();
+  assert.equal(await desktopPage.locator('.legacy-document').count(), 0);
+  pass('历史原稿可以二次确认后删除，删除后当天恢复为空页，刷新不会重新出现');
+
+  console.log('\n[9] 同一浏览器两个标签页');
+  const peerPage = await desktop.newPage();
+  watch(peerPage, 'peer-tab');
+  await peerPage.goto(`${BASE}#/capture`, { waitUntil: 'networkidle' });
+  await peerPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await desktopPage.evaluate(() => { window.__tabMarker = 'still-the-same-tab'; });
+  await peerPage.locator('#items-input').fill('另一个标签页刚写下的');
+  await peerPage.locator('.composer-card button[type="submit"]').click();
+  await toast(peerPage, '已保存在本机');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('.timeline-item').filter({ hasText: '另一个标签页刚写下的' }).waitFor();
+  assert.equal(await desktopPage.evaluate(() => window.__tabMarker), 'still-the-same-tab');
+  await peerPage.locator('#items-input').fill('第二个标签页接着写的');
+  await peerPage.locator('.composer-card button[type="submit"]').click();
+  await peerPage.locator('.timeline-item').filter({ hasText: '第二个标签页接着写的' }).waitFor();
+  await desktopPage.locator('.timeline-item').filter({ hasText: '第二个标签页接着写的' }).waitFor();
+  assert.match(desktopPage.url(), /#\/today\/\d{4}-\d{2}-\d{2}$/);
+  await peerPage.close();
+  pass('一个标签页保存后，另一个无需刷新即可看到；两个标签页先后写入的记录都保留');
+
+  console.log('\n[10] 背景播放之外的“正在等待”');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await desktopPage.locator('.mode-tab-now').click();
+  await desktopPage.locator('.background-kind-tab').filter({ hasText: '正在等待' }).click();
+  assert.equal(
+    await desktopPage.locator('.background-kind-tab').filter({ hasText: '正在等待' }).getAttribute('aria-pressed'),
+    'true'
+  );
+  assert.equal(await desktopPage.locator('[for="background-input"], label[for="background-input"]').innerText(), '此刻正在等待什么');
+  await desktopPage.locator('#items-input').fill('看剧');
+  await desktopPage.locator('#background-input').fill('AI 生成完成');
+  await desktopPage.locator('.composer-card button[type="submit"]').click();
+  await toast(desktopPage, '此刻');
+  const waitingCard = desktopPage.locator('.timeline-item').filter({ hasText: 'AI 生成完成' }).first();
+  await waitingCard.waitFor();
+  assert.match(await waitingCard.locator('.entry-background').innerText(), /正在等待：AI 生成完成/);
+  assert.match(await waitingCard.locator('.mode-badge').first().innerText(), /^此刻$/);
+  await desktopPage.locator('.background-dock').waitFor();
+  assert.match(await desktopPage.locator('.background-dock').innerText(), /正在等待/);
+  assert.match(await desktopPage.locator('.background-dock').innerText(), /AI 生成完成/);
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-waiting-background.png'), fullPage: true });
+  await desktopPage.locator('.background-dock-stop').click();
+  await toast(desktopPage, '结束等待已记入');
+  const stoppedWait = desktopPage.locator('.timeline-item').filter({ hasText: '结束等待：AI 生成完成' });
+  await stoppedWait.waitFor();
+  assert.equal(await desktopPage.locator('.background-dock').count(), 0);
+  assert.equal(await desktopPage.locator('.timeline-item').filter({ hasText: '结束背景播放：AI 生成完成' }).count(), 0);
+  pass('等待可以像背景一样常驻并用准确时刻记下；界面、时间线与结束记录都使用“正在等待 / 结束等待”，不混成播放');
+  await desktopPage.reload({ waitUntil: 'networkidle' });
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await desktopPage.locator('.mode-tab-now').click();
+  assert.equal(
+    await desktopPage.locator('.background-kind-tab').filter({ hasText: '正在等待' }).getAttribute('aria-pressed'),
+    'true'
+  );
+  await desktopPage.locator('.mode-tab-cutoff').click();
+  pass('上次选择的“正在等待”保存在本机，刷新后仍会沿用');
+
+  console.log('\n[11] 侧栏状态变成快捷同步');
+  const quickSyncButton = desktopPage.locator('.sync-mini');
+  assert.match(await quickSyncButton.innerText(), /设置同步/);
+  assert.match(await quickSyncButton.innerText(), /先配置 Google Drive/);
+  await quickSyncButton.click();
+  await toast(desktopPage, '先到设置里填写 Google Drive 同步配置');
+  await desktopPage.locator('h1').filter({ hasText: '让它一直在你手里。' }).waitFor();
+  assert.match(desktopPage.url(), /#\/settings$/);
+  pass('侧栏状态按钮改成快捷同步入口：未配置时提示并进入设置，不再只是静态状态');
+  await page.locator('.mobile-status').click();
+  await toast(page, '先到设置里填写 Google Drive 同步配置');
+  await page.locator('h1').filter({ hasText: '让它一直在你手里。' }).waitFor();
+  assert.match(page.url(), /#\/settings$/);
+  pass('手机顶部状态同样作为快捷同步入口，和桌面侧栏行为一致');
 
   assert.deepEqual(errors, [], `浏览器出现错误：\n${errors.join('\n')}`);
   pass('全程没有控制台错误或未捕获异常');
   console.log(`\nE2E 通过：${passes.length} 个检查组`);
 } finally {
   await browser.close();
-  if (previewProcess) previewProcess.kill();
+  stopPreview();
 }

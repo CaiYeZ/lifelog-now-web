@@ -89,6 +89,23 @@ async function handleNavigation(request) {
 
 async function handleAsset(request) {
   const cache = await caches.open(CACHE_NAME);
+  const url = new URL(request.url);
+  const refreshedOnEveryOnlineLoad =
+    url.pathname.endsWith('/app.js') || url.pathname.endsWith('/styles.css');
+  if (refreshedOnEveryOnlineLoad) {
+    // The deployed file names are stable for simple GitHub uploads. After a
+    // release, an online refresh must get the new JS/CSS immediately rather
+    // than the previous worker's cached copy; offline still falls back below.
+    try {
+      const response = await fetch(request, { cache: 'no-store' });
+      if (response && response.ok) {
+        await cache.put(request, response.clone());
+        return response;
+      }
+    } catch {
+      // Network unavailable: use this build's cached shell.
+    }
+  }
   // Some hosts add Vary headers. The cache belongs only to this origin and
   // holds content-addressed app files, so header differences must not hide an
   // otherwise perfectly valid offline asset.

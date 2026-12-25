@@ -1,8 +1,20 @@
+import { useEffect, useState } from 'react';
 import { Composer } from './Composer';
 import { DayPanel } from './DayPanel';
 import { currentDayKey } from '../domain/time';
+import { PREFERENCES_CHANGED_EVENT, PREFERENCE_KEYS } from '../domain/preferences';
 import type { LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
+
+type CaptureTimelineOrder = 'newest' | 'oldest';
+
+function readCaptureOrder(): CaptureTimelineOrder {
+  try {
+    return localStorage.getItem(PREFERENCE_KEYS.captureTimelineOrder) === 'oldest' ? 'oldest' : 'newest';
+  } catch {
+    return 'newest';
+  }
+}
 
 export function CaptureView({
   api,
@@ -18,6 +30,23 @@ export function CaptureView({
   showToast: (message: string, tone?: ToastTone) => void;
 }) {
   const todayKey = currentDayKey(new Date(), api.settings.dayBoundaryHour);
+  const [timelineOrder, setTimelineOrder] = useState<CaptureTimelineOrder>(readCaptureOrder);
+
+  useEffect(() => {
+    const refreshOrder = () => setTimelineOrder(readCaptureOrder());
+    window.addEventListener(PREFERENCES_CHANGED_EVENT, refreshOrder);
+    return () => window.removeEventListener(PREFERENCES_CHANGED_EVENT, refreshOrder);
+  }, []);
+
+  const changeTimelineOrder = (next: CaptureTimelineOrder) => {
+    setTimelineOrder(next);
+    try {
+      localStorage.setItem(PREFERENCE_KEYS.captureTimelineOrder, next);
+    } catch {
+      // The chosen order still applies for this open page when storage is unavailable.
+    }
+  };
+
   return (
     <div className="capture-view">
       <Composer api={api} onSaved={onSaved} showToast={showToast} />
@@ -29,6 +58,8 @@ export function CaptureView({
           onDayChange={onDayChange}
           showToast={showToast}
           compact
+          order={timelineOrder === 'newest' ? 'desc' : 'asc'}
+          onOrderChange={(next) => changeTimelineOrder(next === 'desc' ? 'newest' : 'oldest')}
         />
       </div>
     </div>

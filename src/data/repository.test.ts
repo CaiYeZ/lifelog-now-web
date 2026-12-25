@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEntry } from '../domain/entries';
+import { createLegacyDocument } from '../domain/legacy';
 import { LifeLogRepository } from './repository';
 
 const opened: LifeLogRepository[] = [];
@@ -53,5 +54,20 @@ describe('IndexedDB repository', () => {
     expect(all[0].rev).toBe(2);
     expect(all[0].items).toEqual(['第二版']);
     expect(all[0].history).toHaveLength(1);
+  });
+
+  it('keeps read-only manuscripts in their own store across reopening', async () => {
+    const name = `lifelog-legacy-test-${Date.now()}`;
+    const repo = await LifeLogRepository.open(name);
+    opened.push(repo);
+    const document = createLegacyDocument(
+      { dayKey: '2026-12-24', sourcePath: '2026-12-24.md', content: '**时间不详**\n\n- 原稿' },
+      1234
+    );
+    await repo.putManyLegacyDocuments([document]);
+    const all = await repo.allLegacyDocuments();
+    expect(all).toHaveLength(1);
+    expect(all[0].content).toContain('时间不详');
+    expect(await repo.all()).toEqual([]);
   });
 });

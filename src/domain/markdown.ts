@@ -1,5 +1,5 @@
 import { formatClock, parseDateKey } from './time';
-import { MODE_LABEL, type Entry } from './types';
+import { BACKGROUND_KIND_LABEL, backgroundKindOf, MODE_LABEL, type Entry } from './types';
 
 export interface MarkdownFile {
   dayKey: string;
@@ -32,7 +32,9 @@ export function renderEntryMarkdown(entry: Entry): string {
     ''
   ];
   const facts = [...entry.items];
-  if (entry.background) facts.push(`背景播放：${entry.background}`);
+  if (entry.background) {
+    facts.push(`${BACKGROUND_KIND_LABEL[backgroundKindOf(entry.backgroundKind)]}：${entry.background}`);
+  }
   if (facts.length) {
     lines.push(...facts.map((fact) => `- ${fact}`), '');
   }

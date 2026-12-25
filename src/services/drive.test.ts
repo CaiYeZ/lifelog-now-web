@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEntry } from '../domain/entries';
+import { createLegacyDocument } from '../domain/legacy';
 import { editEntry } from '../domain/merge';
 import type { Entry } from '../domain/types';
 import {
@@ -150,6 +151,28 @@ describe('device-snapshot synchronization', () => {
     remote.files.set(snapshotName('A'), { id: 'own', content: 'not json' });
     await expect(synchronizeSnapshots([], 'A', remote)).rejects.toThrow('已停止以免覆盖');
     expect(remote.files.get(snapshotName('A'))!.content).toBe('not json');
+  });
+
+  it('carries read-only manuscripts through the same device snapshots', async () => {
+    const remote = new MemoryRemote();
+    const legacy = createLegacyDocument(
+      {
+        dayKey: '2026-12-24',
+        sourcePath: '2026-12/2026-12-24.md',
+        content: '@某地\n\n**12:30–12:50**\n\n- 原文保留\n'
+      },
+      1000
+    );
+    const pushed = await synchronizeSnapshots([], 'A', remote, {
+      localLegacyDocuments: [legacy]
+    });
+    expect(pushed.legacyDocuments).toHaveLength(1);
+    const uploaded = JSON.parse(remote.files.get(snapshotName('A'))!.content);
+    expect(uploaded.legacyDocuments[0].content).toContain('12:30–12:50');
+
+    const pulled = await synchronizeSnapshots([], 'B', remote);
+    expect(pulled.changedLocal).toBe(true);
+    expect(pulled.legacyDocuments[0].contentHash).toBe(legacy.contentHash);
   });
 });
 

@@ -34,41 +34,119 @@ export async function buildMarkdownArchive(entries: Entry[]): Promise<Blob> {
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
 }
 
-interface DirectoryWritable {
+export interface DirectoryWritable {
   write(data: string): Promise<void>;
   close(): Promise<void>;
 }
 
-interface DirectoryFileHandle {
+export interface DirectoryFileHandle {
+  getFile(): Promise<{ text(): Promise<string> }>;
   createWritable(): Promise<DirectoryWritable>;
 }
 
-interface DirectoryHandle {
+export interface DirectoryHandle {
   getFileHandle(name: string, options: { create: boolean }): Promise<DirectoryFileHandle>;
 }
 
 type DirectoryPicker = (options?: { mode?: 'read' | 'readwrite' }) => Promise<DirectoryHandle>;
 
+export interface MarkdownDirectoryPlan {
+  directory: DirectoryHandle;
+  total: number;
+  missing: string[];
+  identical: string[];
+  conflicting: string[];
+}
+
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    (error as { name?: unknown }).name === 'NotFoundError'
+  );
+}
+
 export function supportsDirectoryExport(): boolean {
   return typeof (window as unknown as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker === 'function';
 }
 
-/**
- * Explicit user chooses the target directory. The app never silently writes into the
- * original Lifelogs folder; the settings UI recommends a separate preview directory.
- */
-export async function exportMarkdownToDirectory(entries: Entry[]): Promise<number | null> {
-  const picker = (window as unknown as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
-  if (!picker) return null;
-  const directory = await picker({ mode: 'readwrite' });
+/** Read-only comparison before any browser folder export is allowed to write. */
+export async function planMarkdownExport(
+  entries: Entry[],
+  directory: DirectoryHandle
+): Promise<MarkdownDirectoryPlan> {
   const files = generateMarkdownFiles(entries);
+  const plan: MarkdownDirectoryPlan = {
+    directory,
+    total: files.length,
+    missing: [],
+    identical: [],
+    conflicting: []
+  };
   for (const file of files) {
-    const handle = await directory.getFileHandle(file.filename, { create: true });
-    const writable = await handle.createWritable();
+    try {
+      const handle = await directory.getFileHandle(file.filename, { create: false });
+      const existing = await (await handle.getFile()).text();
+      if (existing === file.content) plan.identical.push(file.filename);
+      else plan.conflicting.push(file.filename);
+    } catch (error) {
+      if (isNotFound(error)) plan.missing.push(file.filename);
+      else throw error;
+    }
+  }
+  return plan;
+}
+
+export interface MarkdownDirectoryWriteResult {
+  written: number;
+  unchanged: number;
+  skipped: number;
+}
+
+/**
+ * Write only what the user has seen in the plan. Different existing files are
+ * skipped unless `overwriteConflicts` is explicitly true.
+ */
+export async function writeMarkdownExport(
+  plan: MarkdownDirectoryPlan,
+  entries: Entry[],
+  options: { overwriteConflicts?: boolean } = {}
+): Promise<MarkdownDirectoryWriteResult> {
+  const files = generateMarkdownFiles(entries);
+  const result: MarkdownDirectoryWriteResult = { written: 0, unchanged: 0, skipped: 0 };
+  for (const file of files) {
+    let handle: DirectoryFileHandle | null = null;
+    let exists = false;
+    let identical = false;
+    try {
+      handle = await plan.directory.getFileHandle(file.filename, { create: false });
+      exists = true;
+      identical = (await (await handle.getFile()).text()) === file.content;
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+    }
+    if (identical) {
+      result.unchanged += 1;
+      continue;
+    }
+    if (exists && !options.overwriteConflicts) {
+      result.skipped += 1;
+      continue;
+    }
+    const target = handle ?? await plan.directory.getFileHandle(file.filename, { create: true });
+    const writable = await target.createWritable();
     await writable.write(file.content);
     await writable.close();
+    result.written += 1;
   }
-  return files.length;
+  return result;
+}
+
+export async function chooseMarkdownDirectory(): Promise<DirectoryHandle | null> {
+  const picker = (window as unknown as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
+  if (!picker) return null;
+  return picker({ mode: 'readwrite' });
 }
 
 export async function copyText(text: string): Promise<void> {

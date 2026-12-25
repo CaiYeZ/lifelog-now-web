@@ -1,6 +1,7 @@
 import { InvalidBackupError, makeSyncSnapshot, parseSyncSnapshot } from '../domain/backup';
+import { mergeLegacyDocuments } from '../domain/legacy';
 import { mergeCollections } from '../domain/merge';
-import type { Entry } from '../domain/types';
+import type { Entry, LegacyDocument } from '../domain/types';
 
 export interface RemoteFile {
   id: string;
@@ -17,6 +18,7 @@ export interface SnapshotRemote {
 
 export interface SyncResult {
   entries: Entry[];
+  legacyDocuments: LegacyDocument[];
   changedLocal: boolean;
   conflicts: number;
   uploaded: boolean;
@@ -41,12 +43,17 @@ export async function synchronizeSnapshots(
   remote: SnapshotRemote,
   options: {
     now?: number;
-    /** Return the latest local entries (they may have grown while downloading). */
-    onMerged?: (entries: Entry[]) => Promise<Entry[] | void>;
+    localLegacyDocuments?: LegacyDocument[];
+    /** Return the latest local data (it may have grown while downloading). */
+    onMerged?: (
+      entries: Entry[],
+      legacyDocuments: LegacyDocument[]
+    ) => Promise<Entry[] | { entries: Entry[]; legacyDocuments: LegacyDocument[] } | void>;
   } = {}
 ): Promise<SyncResult> {
   const files = await remote.listSnapshots();
   let merged = localEntries;
+  let mergedLegacyDocuments = options.localLegacyDocuments ?? [];
   let changedLocal = false;
   let conflicts = 0;
   const warnings: string[] = [];
@@ -79,18 +86,32 @@ export async function synchronizeSnapshots(
     merged = result.entries;
     changedLocal ||= result.changedLocal;
     conflicts += result.conflicts;
+    const legacyResult = mergeLegacyDocuments(mergedLegacyDocuments, parsed.legacyDocuments);
+    mergedLegacyDocuments = legacyResult.documents;
+    changedLocal ||= legacyResult.changedLocal;
   }
 
   if (options.onMerged) {
-    const latest = await options.onMerged(merged);
-    if (latest) merged = latest;
+    const latest = await options.onMerged(merged, mergedLegacyDocuments);
+    if (Array.isArray(latest)) {
+      merged = latest;
+    } else if (latest) {
+      merged = latest.entries;
+      mergedLegacyDocuments = latest.legacyDocuments;
+    }
   }
 
-  const snapshot = makeSyncSnapshot(merged, deviceId, options.now ?? Date.now());
+  const snapshot = makeSyncSnapshot(
+    merged,
+    deviceId,
+    options.now ?? Date.now(),
+    mergedLegacyDocuments
+  );
   try {
     await remote.upload(ownName, JSON.stringify(snapshot), ownFile?.id);
     return {
       entries: merged,
+      legacyDocuments: mergedLegacyDocuments,
       changedLocal,
       conflicts,
       uploaded: true,
@@ -100,6 +121,7 @@ export async function synchronizeSnapshots(
   } catch (error) {
     return {
       entries: merged,
+      legacyDocuments: mergedLegacyDocuments,
       changedLocal,
       conflicts,
       uploaded: false,

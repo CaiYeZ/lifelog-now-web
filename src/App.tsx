@@ -4,7 +4,6 @@ import {
   CalendarDays,
   CloudOff,
   Cloud,
-  Download,
   PenLine,
   RefreshCw,
   Settings as SettingsIcon
@@ -15,10 +14,16 @@ import { TodayView } from './components/TodayView';
 import { ReviewView } from './components/ReviewView';
 import { SettingsView } from './components/SettingsView';
 import { Toast, type ToastMessage, type ToastTone } from './components/Toast';
-import { currentDayKey, formatShortDate } from './domain/time';
+import { currentDayKey, formatShortDate, formatDayTitle, parseDateKey } from './domain/time';
 import { useLifeLog } from './state/useLifeLog';
 
 export type AppView = 'capture' | 'today' | 'review' | 'settings';
+
+interface DayHighlight {
+  dayKey: string;
+  entryId?: string;
+  query?: string;
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -32,12 +37,33 @@ const NAV_ITEMS: { id: AppView; label: string; caption: string; icon: typeof Pen
   { id: 'settings', label: '设置', caption: '同步与备份', icon: SettingsIcon }
 ];
 
+function readRoute(): { view: AppView; dayKey: string | null; query: string } {
+  const [path, search = ''] = window.location.hash.replace(/^#\/?/, '').split('?');
+  const match = /^([a-z]+)(?:\/(\d{4}-\d{2}-\d{2}))?\/?$/.exec(path);
+  const view = match && ['capture', 'today', 'review', 'settings'].includes(match[1])
+    ? (match[1] as AppView)
+    : 'capture';
+  let dayKey: string | null = null;
+  if (match?.[2]) {
+    try {
+      parseDateKey(match[2]);
+      dayKey = match[2];
+    } catch {
+      dayKey = null;
+    }
+  }
+  return { view, dayKey, query: new URLSearchParams(search).get('q') ?? '' };
+}
+
 export default function App() {
   const api = useLifeLog();
-  const [view, setView] = useState<AppView>('capture');
+  const [initialRoute] = useState(readRoute);
+  const [view, setView] = useState<AppView>(initialRoute.view);
+  const [reviewQuery, setReviewQuery] = useState(initialRoute.query);
   const [selectedDay, setSelectedDay] = useState(() =>
-    currentDayKey(new Date(), api.settings.dayBoundaryHour)
+    initialRoute.dayKey ?? currentDayKey(new Date(), api.settings.dayBoundaryHour)
   );
+  const [dayHighlight, setDayHighlight] = useState<DayHighlight | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [installer, setInstaller] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -55,20 +81,87 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // Reset immediately on a view change. A lingering smooth scroll would
+    // fight later in-page motion such as opening a month.
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [view]);
 
-  const navigate = (next: AppView) => {
-    if (next === 'today' && view === 'today') {
-      setSelectedDay(currentDayKey(new Date(), api.settings.dayBoundaryHour));
-    }
-    setView(next);
+  useEffect(() => {
+    const titles: Record<AppView, string> = {
+      capture: '落笔',
+      today: '今日',
+      review: '重读',
+      settings: '设置'
+    };
+    document.title = view === 'today'
+      ? `${formatDayTitle(selectedDay)} · 此刻`
+      : `${titles[view]} · 此刻 Lifelog`;
+  }, [selectedDay, view]);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const route = readRoute();
+      setView(route.view);
+      if (route.dayKey) setSelectedDay(route.dayKey);
+      if (route.view === 'review') setReviewQuery(route.query);
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    window.addEventListener('hashchange', syncFromUrl);
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl);
+      window.removeEventListener('hashchange', syncFromUrl);
+    };
+  }, []);
+
+  const writeRoute = (
+    nextView: AppView,
+    dayKey: string,
+    replace = false,
+    query = nextView === 'review' ? reviewQuery : ''
+  ) => {
+    const hash = nextView === 'capture' || nextView === 'today'
+      ? `#/${nextView}/${dayKey}`
+      : nextView === 'review' && query.trim()
+        ? `#/review?q=${encodeURIComponent(query)}`
+        : `#/${nextView}`;
+    if (window.location.hash === hash) return;
+    window.history[replace ? 'replaceState' : 'pushState'](null, '', hash);
   };
 
-  const openDay = (dayKey: string) => {
+  const navigate = (next: AppView) => {
+    let day = selectedDay;
+    if (next === 'today' && view === 'today') {
+      day = currentDayKey(new Date(), api.settings.dayBoundaryHour);
+      setSelectedDay(day);
+    }
+    setView(next);
+    setDayHighlight(null);
+    writeRoute(next, day);
+  };
+
+  const changeDay = (dayKey: string, replace = true) => {
+    setSelectedDay(dayKey);
+    setDayHighlight(null);
+    if (view === 'capture' || view === 'today') writeRoute(view, dayKey, replace);
+  };
+
+  const changeReviewQuery = (value: string) => {
+    setReviewQuery(value);
+    if (view === 'review') writeRoute('review', selectedDay, true, value);
+  };
+
+  const openDay = (dayKey: string, target: Omit<DayHighlight, 'dayKey'> = {}) => {
     setSelectedDay(dayKey);
     setView('today');
+    setDayHighlight(target.entryId || target.query ? { dayKey, ...target } : null);
+    writeRoute('today', dayKey);
   };
+
+  useEffect(() => {
+    if (!window.location.hash) writeRoute(initialRoute.view, selectedDay, true);
+    // Only fill the initial URL; later route changes go through the handlers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const install = async () => {
     if (!installer) {
@@ -83,6 +176,29 @@ export default function App() {
     }
   };
 
+  const quickSync = async () => {
+    if (api.syncing) return;
+    if (!api.online) {
+      showToast('当前离线。记录已保存在本机，联网后再点这里同步。', 'info');
+      return;
+    }
+    if (!api.settings.googleClientId.trim()) {
+      showToast('先到设置里填写 Google Drive 同步配置，再回来一键同步。', 'info');
+      navigate('settings');
+      return;
+    }
+    try {
+      const result = await api.syncWithDrive();
+      showToast(
+        result.conflicts
+          ? `同步完成，保留了 ${result.conflicts} 处并行修改。`
+          : '同步完成：本机已与 Google Drive 对齐。'
+      );
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error');
+    }
+  };
+
   if (!api.ready) {
     return (
       <div className="splash" role="status">
@@ -93,6 +209,29 @@ export default function App() {
   }
 
   const todayKey = currentDayKey(new Date(), api.settings.dayBoundaryHour);
+  const hasDriveConfig = Boolean(api.settings.googleClientId.trim());
+  const syncButtonTitle = !api.online
+    ? '离线 · 仍可记录'
+    : api.syncing
+      ? '正在同步…'
+      : api.connected
+        ? '立即同步'
+        : hasDriveConfig
+          ? '连接并同步'
+          : '设置同步';
+  const syncButtonCaption = !api.online
+    ? '联网后点此同步'
+    : api.syncing
+      ? '正在与 Drive 交换快照'
+      : api.connected
+        ? api.dirty
+          ? '有新记录待同步'
+          : api.settings.lastSyncAt
+            ? `上次同步 ${formatShortDate(currentDayKey(new Date(api.settings.lastSyncAt), 0))}`
+            : '点击立即同步'
+        : hasDriveConfig
+          ? '点击快速连接 Drive'
+          : '先配置 Google Drive';
 
   return (
     <div className="app-shell">
@@ -127,31 +266,28 @@ export default function App() {
         </nav>
 
         <div className="sidebar-foot">
-          <button className="sync-mini" type="button" onClick={() => navigate('settings')}>
+          <button
+            className="sync-mini"
+            type="button"
+            onClick={() => void quickSync()}
+            disabled={api.syncing}
+            title={syncButtonCaption}
+            aria-label={`${syncButtonTitle}：${syncButtonCaption}`}
+          >
             <span className="sync-mini-icon">
               {!api.online ? (
                 <CloudOff size={18} />
               ) : api.syncing ? (
                 <RefreshCw size={18} className="spin" />
-              ) : api.connected ? (
-                <Cloud size={18} />
+              ) : hasDriveConfig ? (
+                <RefreshCw size={18} />
               ) : (
-                <Download size={18} />
+                <SettingsIcon size={18} />
               )}
             </span>
             <span>
-              <strong>
-                {!api.online
-                  ? '离线 · 仍可记录'
-                  : api.syncing
-                    ? '正在同步…'
-                    : api.connected
-                      ? 'Drive 已连接'
-                      : '记录保存在本机'}
-              </strong>
-              <small>
-                {api.dirty && api.connected ? '有新记录待同步' : formatShortDate(todayKey)}
-              </small>
+              <strong>{syncButtonTitle}</strong>
+              <small>{syncButtonCaption}</small>
             </span>
           </button>
           <p className="sidebar-motto">不用猜开始，<br />只记下这一刻。</p>
@@ -169,11 +305,23 @@ export default function App() {
         <button
           type="button"
           className={`mobile-status ${api.online ? '' : 'is-offline'}`}
-          onClick={() => navigate('settings')}
-          aria-label="查看同步状态"
+          onClick={() => void quickSync()}
+          disabled={api.syncing}
+          title={syncButtonCaption}
+          aria-label={`${syncButtonTitle}：${syncButtonCaption}`}
         >
           {api.syncing ? <RefreshCw size={16} className="spin" /> : api.online ? <Cloud size={16} /> : <CloudOff size={16} />}
-          <span>{!api.online ? '离线' : api.syncing ? '同步中' : api.dirty && api.connected ? '待同步' : '本机'}</span>
+          <span>
+            {!api.online
+              ? '离线'
+              : api.syncing
+                ? '同步中'
+                : api.connected
+                  ? '立即同步'
+                  : hasDriveConfig
+                    ? '连接同步'
+                    : '设置同步'}
+          </span>
         </button>
       </div>
 
@@ -188,8 +336,11 @@ export default function App() {
           <CaptureView
             api={api}
             selectedDay={selectedDay}
-            onDayChange={setSelectedDay}
-            onSaved={(dayKey) => setSelectedDay(dayKey)}
+            onDayChange={(dayKey) => changeDay(dayKey)}
+            onSaved={(dayKey) => {
+              setSelectedDay(dayKey);
+              writeRoute('capture', dayKey, true);
+            }}
             showToast={showToast}
           />
         )}
@@ -198,12 +349,21 @@ export default function App() {
             api={api}
             dayKey={selectedDay}
             todayKey={todayKey}
-            onDayChange={setSelectedDay}
+            onDayChange={(dayKey) => changeDay(dayKey)}
             showToast={showToast}
+            onOpenReview={() => navigate('review')}
+            focusEntryId={dayHighlight?.dayKey === selectedDay ? dayHighlight.entryId : undefined}
+            highlightQuery={dayHighlight?.dayKey === selectedDay ? dayHighlight.query : undefined}
           />
         )}
         {view === 'review' && (
-          <ReviewView api={api} todayKey={todayKey} onOpenDay={openDay} />
+          <ReviewView
+            api={api}
+            todayKey={todayKey}
+            query={reviewQuery}
+            onQueryChange={changeReviewQuery}
+            onOpenDay={openDay}
+          />
         )}
         {view === 'settings' && (
           <SettingsView

@@ -7,6 +7,7 @@ import {
   parseSyncSnapshot
 } from './backup';
 import { createEntry } from './entries';
+import { createLegacyDocument } from './legacy';
 import { snapshotOf } from './entries';
 
 function sample() {
@@ -46,6 +47,50 @@ describe('backup validation', () => {
     );
     expect(parsed.deviceId).toBe('device-A');
     expect(parsed.entries).toHaveLength(1);
+  });
+
+  it('round-trips read-only manuscripts and still accepts old backups without them', () => {
+    const legacy = createLegacyDocument(
+      {
+        dayKey: '2026-12-24',
+        sourcePath: '2026-12/2026-12-24.md',
+        content: '@某地\n\n**次日 00:30 截止**\n\n- [阅读](https://example.com)\n'
+      },
+      1234
+    );
+    const backup = makeBackupFile([sample()], 500, [legacy]);
+    const parsed = parseBackupFile(JSON.parse(JSON.stringify(backup)));
+    expect(parsed.legacyDocuments).toHaveLength(1);
+    expect(parsed.legacyDocuments[0].content).toContain('次日 00:30');
+    expect(parsed.legacyDocuments[0].contentHash).toBe(legacy.contentHash);
+    const older = parseBackupFile({ app: 'lifelog-now', schema: 1, entries: [] });
+    expect(older.legacyDocuments).toEqual([]);
+  });
+
+  it('preserves the waiting kind and rejects an unknown background kind', () => {
+    const waiting = { ...sample(), background: 'AI 生成完成', backgroundKind: 'waiting' as const };
+    const parsed = parseBackupFile(JSON.parse(JSON.stringify(makeBackupFile([waiting], 500))));
+    expect(parsed.entries[0]).toMatchObject({
+      background: 'AI 生成完成',
+      backgroundKind: 'waiting'
+    });
+    expect(() =>
+      parseBackupFile({ app: 'lifelog-now', schema: 1, entries: [{ ...waiting, backgroundKind: 'unknown' }] })
+    ).toThrow(InvalidBackupError);
+  });
+
+  it('round-trips portable preferences and keeps older backups valid without them', () => {
+    const preferences = {
+      quickItems: ['喝水'],
+      commonLinks: [{ id: 'l1', label: '示例', url: 'https://example.com/' }],
+      captureTimelineOrder: 'oldest' as const,
+      backgroundKind: 'waiting' as const,
+      customShoppingPlatforms: ['山姆']
+    };
+    const parsed = parseBackupFile(JSON.parse(JSON.stringify(makeBackupFile([sample()], 500, [], preferences))));
+    expect(parsed.preferences).toEqual(preferences);
+    expect(parseBackupFile({ app: 'lifelog-now', schema: 1, entries: [] }).preferences).toBeUndefined();
+    expect(() => parseBackupFile({ app: 'lifelog-now', schema: 1, entries: [], preferences: 3 })).toThrow(InvalidBackupError);
   });
 
   it.each([

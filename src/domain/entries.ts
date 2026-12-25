@@ -5,6 +5,7 @@ import type {
   NewEntryInput,
   RevisionSnapshot
 } from './types';
+import { backgroundKindOf } from './types';
 import { dayKeyAt } from './time';
 
 export function normalizeSingleLine(value: string, maxLength = 160): string {
@@ -32,11 +33,13 @@ export function normalizeNote(value: string): string {
 }
 
 export function cleanDraft(draft: LogDraft): LogDraft {
+  const background = draft.background ? normalizeSingleLine(draft.background) || null : null;
   return {
     mode: draft.mode,
     items: normalizeItems(draft.items),
     note: normalizeNote(draft.note),
-    background: draft.background ? normalizeSingleLine(draft.background) || null : null,
+    background,
+    backgroundKind: background ? backgroundKindOf(draft.backgroundKind) : undefined,
     location: draft.location ? normalizeSingleLine(draft.location, 80) || null : null
   };
 }
@@ -64,6 +67,7 @@ export function snapshotOf(entry: RevisionSnapshot | Entry): RevisionSnapshot {
     items: [...entry.items],
     note: entry.note,
     background: entry.background,
+    backgroundKind: entry.backgroundKind,
     location: entry.location,
     deletedAt: entry.deletedAt
   };
@@ -79,6 +83,7 @@ export function createEntry(input: NewEntryInput, deviceId: string): Entry {
     items: input.items,
     note: input.note,
     background: input.background,
+    backgroundKind: input.backgroundKind,
     location: input.location
   });
   if (draftIsEmpty(draft)) throw new Error('一条记录至少需要事项、背景状态或感想中的一项。');
@@ -108,6 +113,7 @@ export function contentEqual(
     | 'items'
     | 'note'
     | 'background'
+    | 'backgroundKind'
     | 'location'
     | 'deletedAt'
   >,
@@ -120,6 +126,7 @@ export function contentEqual(
     a.mode === b.mode &&
     a.note === b.note &&
     a.background === b.background &&
+    backgroundKindOf(a.backgroundKind) === backgroundKindOf(b.backgroundKind) &&
     a.location === b.location &&
     a.deletedAt === b.deletedAt &&
     a.items.length === b.items.length &&

@@ -1,11 +1,17 @@
 import { containsMode, normalizeItems, normalizeNote, normalizeSingleLine } from './entries';
+import { normalizeLegacyContent } from './legacy';
+import { sanitizePreferences } from './preferences';
 import { parseDateKey } from './time';
 import type {
   BackupFile,
   Entry,
+  LegacyDocument,
+  LegacyRevision,
+  PortablePreferences,
   RevisionSnapshot,
   SyncSnapshot
 } from './types';
+import { containsBackgroundKind } from './types';
 
 export class InvalidBackupError extends Error {
   constructor(message: string) {
@@ -72,6 +78,13 @@ function parseRevision(value: unknown): RevisionSnapshot {
     value.deletedAt === null || value.deletedAt === undefined
       ? null
       : finiteNumber(value, 'deletedAt');
+  const background =
+    value.background === null || value.background === undefined
+      ? null
+      : normalizeSingleLine(nullableString(value, 'background') ?? '') || null;
+  if (value.backgroundKind !== undefined && !containsBackgroundKind(value.backgroundKind)) {
+    throw new InvalidBackupError('未知的背景类型');
+  }
   return {
     rev,
     updatedAt: finiteNumber(value, 'updatedAt', true),
@@ -82,10 +95,10 @@ function parseRevision(value: unknown): RevisionSnapshot {
     mode: value.mode,
     items: stringList(value, 'items'),
     note: typeof value.note === 'string' ? normalizeNote(value.note) : '',
-    background:
-      value.background === null || value.background === undefined
-        ? null
-        : normalizeSingleLine(nullableString(value, 'background') ?? '') || null,
+    background,
+    backgroundKind: background
+      ? (containsBackgroundKind(value.backgroundKind) ? value.backgroundKind : 'media')
+      : undefined,
     location:
       value.location === null || value.location === undefined
         ? null
@@ -109,6 +122,49 @@ function parseEntry(value: unknown): Entry {
   };
 }
 
+function parseLegacyRevision(value: unknown): LegacyRevision {
+  if (!isRecord(value)) throw new InvalidBackupError('历史原稿版本格式错误');
+  if (typeof value.content !== 'string' || value.content.length > 5_000_000) {
+    throw new InvalidBackupError('历史原稿 content 不是有效文本');
+  }
+  return {
+    content: normalizeLegacyContent(value.content),
+    contentHash: requiredString(value, 'contentHash', 100),
+    sourcePath: requiredString(value, 'sourcePath', 1000),
+    importedAt: finiteNumber(value, 'importedAt', true)
+  };
+}
+
+function parseLegacyDocument(value: unknown): LegacyDocument {
+  if (!isRecord(value)) throw new InvalidBackupError('历史原稿格式错误');
+  const dayKey = requiredString(value, 'dayKey', 10);
+  try {
+    parseDateKey(dayKey);
+  } catch {
+    throw new InvalidBackupError('历史原稿 dayKey 不是有效日期');
+  }
+  const historyRaw = value.history ?? [];
+  if (!Array.isArray(historyRaw)) throw new InvalidBackupError('历史原稿 history 必须是列表');
+  return {
+    ...parseLegacyRevision(value),
+    id: requiredString(value, 'id', 200),
+    dayKey,
+    history: historyRaw.map(parseLegacyRevision),
+    deletedAt:
+      value.deletedAt === null || value.deletedAt === undefined
+        ? null
+        : finiteNumber(value, 'deletedAt', true)
+  };
+}
+
+function parseLegacyDocuments(value: Record<string, unknown>): LegacyDocument[] {
+  if (value.legacyDocuments === undefined) return [];
+  if (!Array.isArray(value.legacyDocuments)) {
+    throw new InvalidBackupError('legacyDocuments 必须是列表');
+  }
+  return value.legacyDocuments.map(parseLegacyDocument);
+}
+
 export function parseBackupFile(value: unknown): BackupFile {
   if (!isRecord(value) || value.app !== 'lifelog-now' || value.schema !== 1) {
     throw new InvalidBackupError('这不是「此刻」的 v1 备份文件');
@@ -118,11 +174,19 @@ export function parseBackupFile(value: unknown): BackupFile {
     typeof value.exportedAt === 'number' && Number.isFinite(value.exportedAt)
       ? value.exportedAt
       : Date.now();
+  const preferences = value.preferences === undefined
+    ? undefined
+    : sanitizePreferences(value.preferences);
+  if (value.preferences !== undefined && !preferences) {
+    throw new InvalidBackupError('preferences 格式错误');
+  }
   return {
     app: 'lifelog-now',
     schema: 1,
     exportedAt,
-    entries: value.entries.map(parseEntry)
+    entries: value.entries.map(parseEntry),
+    legacyDocuments: parseLegacyDocuments(value),
+    preferences: preferences ?? undefined
   };
 }
 
@@ -140,29 +204,39 @@ export function parseSyncSnapshot(value: unknown): SyncSnapshot {
       typeof value.generatedAt === 'number' && Number.isFinite(value.generatedAt)
         ? value.generatedAt
         : Date.now(),
-    entries: value.entries.map(parseEntry)
+    entries: value.entries.map(parseEntry),
+    legacyDocuments: parseLegacyDocuments(value)
   };
 }
 
-export function makeBackupFile(entries: Entry[], now = Date.now()): BackupFile {
+export function makeBackupFile(
+  entries: Entry[],
+  now = Date.now(),
+  legacyDocuments: LegacyDocument[] = [],
+  preferences?: PortablePreferences
+): BackupFile {
   return {
     app: 'lifelog-now',
     schema: 1,
     exportedAt: now,
-    entries: structuredClone(entries)
+    entries: structuredClone(entries),
+    legacyDocuments: structuredClone(legacyDocuments),
+    ...(preferences ? { preferences: structuredClone(preferences) } : {})
   };
 }
 
 export function makeSyncSnapshot(
   entries: Entry[],
   deviceId: string,
-  now = Date.now()
+  now = Date.now(),
+  legacyDocuments: LegacyDocument[] = []
 ): SyncSnapshot {
   return {
     app: 'lifelog-now-sync',
     schema: 1,
     deviceId,
     generatedAt: now,
-    entries: structuredClone(entries)
+    entries: structuredClone(entries),
+    legacyDocuments: structuredClone(legacyDocuments)
   };
 }

@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import {
+  countLegacyTimeBlocks,
+  legacyContentHash,
+  mergeLegacyDocuments,
+  parseLegacyBlocks,
+  planLegacyImport
+} from './legacy';
+
+const SAMPLE = '@某地\n\n**08:00 截止**\n\n- 买@[商品](https://example.com)\n\n> 原文保留\n';
+
+describe('read-only legacy manuscripts', () => {
+  it('plans additions idempotently and keeps the previous revision when source text changes', () => {
+    const first = planLegacyImport([], [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: SAMPLE.replace(/\n/g, '\r\n') }
+    ], 100);
+    expect(first.additions).toHaveLength(1);
+    expect(first.additions[0].content).toContain('\n');
+    expect(first.additions[0].content).not.toContain('\r');
+
+    const repeated = planLegacyImport(first.next, [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: SAMPLE }
+    ], 200);
+    expect(repeated.additions).toHaveLength(0);
+    expect(repeated.updates).toHaveLength(0);
+    expect(repeated.unchanged).toHaveLength(1);
+
+    const changed = planLegacyImport(first.next, [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: `${SAMPLE}\n> 后来补充\n` }
+    ], 300);
+    expect(changed.updates).toHaveLength(1);
+    expect(changed.updates[0].history[0].contentHash).toBe(legacyContentHash(SAMPLE));
+  });
+
+  it('counts every time-block heading without guessing its meaning', () => {
+    expect(countLegacyTimeBlocks(SAMPLE)).toBe(1);
+    expect(countLegacyTimeBlocks('**2026-12-24 14:20 补记**\n\n**时间不详**\n\n**12:30–12:50**')).toBe(3);
+  });
+
+  it('keeps unknown blocks round-trippable as text while grouping familiar Markdown', () => {
+    const blocks = parseLegacyBlocks(`${SAMPLE}\n**次日 00:30 截止**\n\n---\n\n后续原文\n`);
+    expect(blocks.map((block) => block.type)).toEqual([
+      'location', 'heading', 'list', 'quote', 'heading', 'rule', 'paragraph'
+    ]);
+    expect(blocks[4]).toEqual({ type: 'heading', text: '次日 00:30 截止' });
+  });
+
+  it('imports only dates without new records and leaves any existing old manuscript untouched', () => {
+    const existing = planLegacyImport([], [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: SAMPLE }
+    ], 100).next;
+    const plan = planLegacyImport(existing, [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: `${SAMPLE}\n> 新变化\n` },
+      { dayKey: '2026-12-25', sourcePath: '2026-12/2026-12-25.md', content: '**10:00 截止**\n\n- 空白日原稿' }
+    ], 200, ['2026-12-24']);
+    expect(plan.additions.map((document) => document.dayKey)).toEqual(['2026-12-25']);
+    expect(plan.updates).toEqual([]);
+    expect(plan.unchanged).toEqual([]);
+    expect(plan.skippedRecorded.map((file) => file.dayKey)).toEqual(['2026-12-24']);
+    expect(plan.next.find((document) => document.dayKey === '2026-12-24')?.content).toBe(existing[0].content);
+  });
+
+  it('keeps a deletion tombstone across sync and restores the manuscript only by a newer import', () => {
+    const original = planLegacyImport([], [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: SAMPLE }
+    ], 100).next[0];
+    const deleted = { ...original, deletedAt: 1000, importedAt: 1000 };
+    const synced = mergeLegacyDocuments([deleted], [original]);
+    expect(synced.documents[0].deletedAt).toBe(1000);
+    const newerSame = { ...original, importedAt: 500 };
+    expect(mergeLegacyDocuments([newerSame], [original]).documents[0].importedAt).toBe(500);
+    const restored = planLegacyImport(synced.documents, [
+      { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: SAMPLE }
+    ], 2000);
+    expect(restored.updates).toHaveLength(1);
+    expect(restored.updates[0]).toMatchObject({ deletedAt: null, importedAt: 2000 });
+  });
+});

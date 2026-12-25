@@ -2,11 +2,16 @@ export const LOG_MODES = ['cutoff', 'now', 'start'] as const;
 
 export type LogMode = (typeof LOG_MODES)[number];
 
+export const BACKGROUND_KINDS = ['media', 'waiting'] as const;
+export type BackgroundKind = (typeof BACKGROUND_KINDS)[number];
+
 export interface LogDraft {
   mode: LogMode;
   items: string[];
   note: string;
   background: string | null;
+  /** Older drafts and records omit this and mean media background. */
+  backgroundKind?: BackgroundKind;
   location: string | null;
 }
 
@@ -20,6 +25,7 @@ export interface RevisionContent {
   items: string[];
   note: string;
   background: string | null;
+  backgroundKind?: BackgroundKind;
   location: string | null;
   deletedAt: number | null;
 }
@@ -37,11 +43,41 @@ export interface Entry extends RevisionSnapshot {
   history: RevisionSnapshot[];
 }
 
+export interface LegacyRevision {
+  content: string;
+  contentHash: string;
+  sourcePath: string;
+  importedAt: number;
+}
+
+/**
+ * An imported Lifelog kept as the original Markdown manuscript. It is deliberately
+ * separate from Entry: old notes contain intervals, missing times and personal
+ * shorthand that must never be turned into guessed timestamps or durations.
+ */
+export interface LegacyDocument extends LegacyRevision {
+  id: string;
+  dayKey: string;
+  history: LegacyRevision[];
+  /** Kept as a tombstone so another device's snapshot cannot resurrect a deleted manuscript. */
+  deletedAt?: number | null;
+}
+
+export interface PortablePreferences {
+  quickItems: string[];
+  commonLinks: { id: string; label: string; url: string }[];
+  captureTimelineOrder: 'newest' | 'oldest';
+  backgroundKind: BackgroundKind;
+  customShoppingPlatforms: string[];
+}
+
 export interface BackupFile {
   app: 'lifelog-now';
   schema: 1;
   exportedAt: number;
   entries: Entry[];
+  legacyDocuments: LegacyDocument[];
+  preferences?: PortablePreferences;
 }
 
 export interface SyncSnapshot {
@@ -50,6 +86,7 @@ export interface SyncSnapshot {
   deviceId: string;
   generatedAt: number;
   entries: Entry[];
+  legacyDocuments: LegacyDocument[];
 }
 
 export interface LocalSettings {
@@ -58,10 +95,12 @@ export interface LocalSettings {
   googleClientId: string;
   driveFolderName: string;
   lastSyncAt: number | null;
+  lastBackupAt: number | null;
 }
 
 export interface ActiveBackground {
   label: string;
+  kind: BackgroundKind;
   since: number;
   offsetMinutes: number;
   entryId: string;
@@ -75,6 +114,7 @@ export interface NewEntryInput {
   items: string[];
   note: string;
   background: string | null;
+  backgroundKind?: BackgroundKind;
   location: string | null;
 }
 
@@ -95,3 +135,16 @@ export const MODE_PLACEHOLDER: Record<LogMode, string> = {
   now: '写下现在正在做的事，一行一件…',
   start: '写下从这一分钟开始做的事…'
 };
+
+export const BACKGROUND_KIND_LABEL: Record<BackgroundKind, string> = {
+  media: '背景播放',
+  waiting: '正在等待'
+};
+
+export function backgroundKindOf(kind?: BackgroundKind): BackgroundKind {
+  return kind === 'waiting' ? 'waiting' : 'media';
+}
+
+export function containsBackgroundKind(value: unknown): value is BackgroundKind {
+  return value === 'media' || value === 'waiting';
+}

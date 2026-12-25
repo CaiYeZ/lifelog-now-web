@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  ArrowUpDown,
   Check,
   ChevronLeft,
   ChevronRight,
   Feather,
   Headphones,
   History,
+  Hourglass,
   MapPin,
   Pencil,
   RotateCcw,
@@ -13,9 +15,24 @@ import {
   X
 } from 'lucide-react';
 import { cleanDraft, normalizeSingleLine, parseItems } from '../domain/entries';
+import {
+  chronologicalPreviousLocations,
+  orderDayEntries
+} from '../domain/timeline';
+import { compareRevision } from '../domain/revisionDiff';
 import { formatClock, formatDateTime, formatDayTitle, relativeDayLabel, shiftDateKey } from '../domain/time';
-import { MODE_HINT, MODE_LABEL, type Entry, type LogMode, type RevisionSnapshot } from '../domain/types';
+import {
+  BACKGROUND_KIND_LABEL,
+  backgroundKindOf,
+  MODE_HINT,
+  MODE_LABEL,
+  type Entry,
+  type LogMode,
+  type RevisionSnapshot
+} from '../domain/types';
 import type { LifeLogApi } from '../state/useLifeLog';
+import { LegacyDocumentView } from './LegacyDocumentView';
+import { RichText } from './RichText';
 import type { ToastTone } from './Toast';
 
 function ModeBadge({ mode }: { mode: LogMode }) {
@@ -26,23 +43,64 @@ function ModeBadge({ mode }: { mode: LogMode }) {
   );
 }
 
-function displayItems(entry: Pick<Entry, 'items' | 'background'>): string[] {
-  const facts = [...entry.items];
-  if (entry.background) facts.push(`背景播放：${entry.background}`);
-  return facts;
-}
-
 function RevisionPreview({ revision }: { revision: RevisionSnapshot }) {
   return (
     <div className="history-version-body">
       {revision.items.length > 0 && (
         <ul>
-          {revision.items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+          {revision.items.map((item, index) => <li key={`${item}-${index}`}><RichText text={item} /></li>)}
         </ul>
       )}
-      {revision.background && <p className="history-background">背景播放：{revision.background}</p>}
-      {revision.note && <blockquote>{revision.note}</blockquote>}
+      {revision.background && (
+        <p className="history-background">
+          {BACKGROUND_KIND_LABEL[backgroundKindOf(revision.backgroundKind)]}：<RichText text={revision.background} />
+        </p>
+      )}
+      {revision.note && <blockquote><RichText text={revision.note} /></blockquote>}
       {revision.deletedAt !== null && <p className="history-deleted">这一版曾删除该记录</p>}
+    </div>
+  );
+}
+
+function RevisionDiffView({
+  revision,
+  current
+}: {
+  revision: RevisionSnapshot;
+  current: Entry;
+}) {
+  const diff = compareRevision(revision, current);
+  return (
+    <div className="revision-diff">
+      <span className="revision-diff-title">与现在的版本相比</span>
+      {!diff.hasChanges ? (
+        <p className="revision-diff-same">文字内容相同</p>
+      ) : (
+        <div className="revision-diff-lines">
+          {diff.itemLines.map((line, index) => (
+            <p key={`item-${index}`} className={`revision-diff-line is-${line.kind}`}>
+              <span aria-hidden="true">{line.kind === 'added' ? '+' : '−'}</span>
+              <RichText text={line.text || '（空）'} />
+            </p>
+          ))}
+          {diff.noteLines.map((line, index) => (
+            <p key={`note-${index}`} className={`revision-diff-line is-note is-${line.kind}`}>
+              <span aria-hidden="true">{line.kind === 'added' ? '+' : '−'}</span>
+              <RichText text={line.text || '（空行）'} />
+            </p>
+          ))}
+          {diff.backgroundChanged && (
+            <p className="revision-diff-field">
+              背景或等待：{diff.backgroundBefore || '未记录'} → {diff.backgroundAfter || '未记录'}
+            </p>
+          )}
+          {diff.locationChanged && (
+            <p className="revision-diff-field">
+              地点：{diff.locationBefore || '未记录'} → {diff.locationAfter || '未记录'}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -53,7 +111,11 @@ export function DayPanel({
   todayKey,
   onDayChange,
   showToast,
-  compact = false
+  compact = false,
+  focusEntryId,
+  highlightQuery = '',
+  order = 'asc',
+  onOrderChange
 }: {
   api: LifeLogApi;
   dayKey: string;
@@ -61,6 +123,10 @@ export function DayPanel({
   onDayChange: (key: string) => void;
   showToast: (message: string, tone?: ToastTone) => void;
   compact?: boolean;
+  focusEntryId?: string;
+  highlightQuery?: string;
+  order?: 'asc' | 'desc';
+  onOrderChange?: (next: 'asc' | 'desc') => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editItems, setEditItems] = useState('');
@@ -79,11 +145,34 @@ export function DayPanel({
     setEditError(null);
   }, [dayKey]);
 
-  const dayEntries = useMemo(
+  const chronologicalDayEntries = useMemo(
     () => api.entries.filter((entry) => entry.deletedAt === null && entry.dayKey === dayKey),
     [api.entries, dayKey]
   );
+  const dayEntries = useMemo(
+    () => orderDayEntries(chronologicalDayEntries, order),
+    [chronologicalDayEntries, order]
+  );
+  const previousLocationById = useMemo(
+    () => chronologicalPreviousLocations(chronologicalDayEntries),
+    [chronologicalDayEntries]
+  );
+  const legacyDocument = useMemo(
+    () => api.legacyDocuments.find((document) => document.dayKey === dayKey),
+    [api.legacyDocuments, dayKey]
+  );
   const canGoNext = dayKey < todayKey;
+
+  useEffect(() => {
+    if (!focusEntryId) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(`entry-${focusEntryId}`)?.scrollIntoView({
+        block: 'center',
+        behavior: 'auto'
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [dayEntries, dayKey, focusEntryId]);
 
   const beginEdit = (entry: Entry) => {
     setEditingId(entry.id);
@@ -105,6 +194,7 @@ export function DayPanel({
       items: parseItems(editItems),
       note: editNote,
       background: normalizeSingleLine(editBackground) || null,
+      backgroundKind: original.backgroundKind,
       location: normalizeSingleLine(editLocation, 80) || null
     });
     if (draft.items.length === 0 && !draft.note && !draft.background) {
@@ -133,6 +223,7 @@ export function DayPanel({
         items: [...revision.items],
         note: revision.note,
         background: revision.background,
+        backgroundKind: revision.backgroundKind,
         location: revision.location
       });
       setHistoryOpenId(null);
@@ -191,7 +282,36 @@ export function DayPanel({
         </div>
       </header>
 
-      {dayEntries.length === 0 ? (
+      {onOrderChange && (
+        <div className="timeline-order-row">
+          <span>落笔时间线</span>
+          <button
+            type="button"
+            className="timeline-order-toggle"
+            onClick={() => onOrderChange(order === 'desc' ? 'asc' : 'desc')}
+            aria-label={`时间线顺序：${order === 'desc' ? '最新在上' : '最早在上'}，点击切换为${order === 'desc' ? '最早在上' : '最新在上'}`}
+            title="切换时间线顺序"
+          >
+            <ArrowUpDown size={13} />
+            {order === 'desc' ? '最新在上' : '最早在上'}
+          </button>
+        </div>
+      )}
+
+      {legacyDocument && (
+        <LegacyDocumentView
+          document={legacyDocument}
+          query={highlightQuery}
+          onDelete={async () => {
+            const removed = await api.removeLegacyDocument(legacyDocument.id);
+            if (removed) showToast('历史原稿已删除。');
+          }}
+        />
+      )}
+      {legacyDocument && dayEntries.length > 0 && (
+        <div className="records-divider"><span>新版记录</span></div>
+      )}
+      {dayEntries.length === 0 && !legacyDocument ? (
         <div className="empty-day paper-card">
           <div className="empty-day-illustration" aria-hidden="true">
             <Feather size={31} strokeWidth={1.4} />
@@ -199,17 +319,20 @@ export function DayPanel({
           <h3>这一页还空着</h3>
           <p>{dayKey === todayKey ? '日子还没有写完。回到「落笔」，记下第一件小事。' : '这一天没有留下记录。空白的日子，也可以只是被好好地过完。'}</p>
         </div>
-      ) : (
-        <ol className="timeline">
-          {dayEntries.map((entry, index) => {
+      ) : dayEntries.length > 0 ? (
+          <ol className="timeline">
+          {dayEntries.map((entry) => {
             const isEditing = editingId === entry.id;
-            const previousLocation = index > 0 ? dayEntries[index - 1].location : null;
+            const previousLocation = previousLocationById.get(entry.id) ?? null;
             return (
               <li key={entry.id} className={`timeline-item timeline-${entry.mode}`}>
                 <div className="timeline-rail" aria-hidden="true">
                   <span className="timeline-dot" />
                 </div>
-                <article className="timeline-card">
+                <article
+                  id={`entry-${entry.id}`}
+                  className={`timeline-card ${focusEntryId === entry.id ? 'is-search-hit' : ''}`}
+                >
                   {isEditing ? (
                     <form className="edit-form" onSubmit={saveEdit}>
                       <div className="edit-form-head">
@@ -229,7 +352,7 @@ export function DayPanel({
                         value={editItems}
                         onChange={(event) => setEditItems(event.target.value)}
                       />
-                      <label className="edit-label" htmlFor={`edit-background-${entry.id}`}>附记背景（可选）</label>
+                      <label className="edit-label" htmlFor={`edit-background-${entry.id}`}>附记背景或等待（可选）</label>
                       <input
                         id={`edit-background-${entry.id}`}
                         type="text"
@@ -266,23 +389,31 @@ export function DayPanel({
                         <time className="entry-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
                         <ModeBadge mode={entry.mode} />
                         {entry.location && entry.location !== previousLocation && (
-                          <span className="entry-location"><MapPin size={13} /> {entry.location}</span>
+                          <span className="entry-location location-badge">
+                            <MapPin size={13} aria-hidden="true" />
+                            <span className="location-badge-text">{entry.location}</span>
+                          </span>
                         )}
                       </div>
                       {entry.items.length > 0 && (
                         <ul className="entry-items">
                           {entry.items.map((item, itemIndex) => (
-                            <li key={`${item}-${itemIndex}`}>{item}</li>
+                        <li key={`${item}-${itemIndex}`}><RichText text={item} query={highlightQuery} /></li>
                           ))}
                         </ul>
                       )}
                       {entry.background && (
                         <div className="entry-background">
-                          <Headphones size={15} />
-                          <span>背景播放：{entry.background}</span>
+                          {backgroundKindOf(entry.backgroundKind) === 'waiting'
+                            ? <Hourglass size={15} />
+                            : <Headphones size={15} />}
+                          <span>
+                            {BACKGROUND_KIND_LABEL[backgroundKindOf(entry.backgroundKind)]}：
+                            <RichText text={entry.background} query={highlightQuery} />
+                          </span>
                         </div>
                       )}
-                      {entry.note && <blockquote className="entry-note">{entry.note}</blockquote>}
+                      {entry.note && <blockquote className="entry-note"><RichText text={entry.note} query={highlightQuery} /></blockquote>}
                       <div className="entry-footer">
                         <div className="entry-actions">
                           {entry.history.length > 0 && (
@@ -330,6 +461,7 @@ export function DayPanel({
                                 )}
                               </div>
                               <RevisionPreview revision={revision} />
+                              <RevisionDiffView revision={revision} current={entry} />
                             </div>
                           ))}
                         </div>
@@ -340,8 +472,8 @@ export function DayPanel({
               </li>
             );
           })}
-        </ol>
-      )}
+          </ol>
+      ) : null}
     </section>
   );
 }

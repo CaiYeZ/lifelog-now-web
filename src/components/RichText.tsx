@@ -1,0 +1,94 @@
+import { Fragment, type ReactNode } from 'react';
+import { tokenizeInline } from '../domain/inline';
+import { LegacyAttachmentLink } from './LegacyAttachmentLink';
+
+function highlighted(text: string, query: string, keyPrefix: string): ReactNode {
+  const needle = query.trim();
+  if (!needle) return text;
+  const lower = text.toLowerCase();
+  const target = needle.toLowerCase();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  let at = lower.indexOf(target, from);
+  let index = 0;
+  while (at >= 0) {
+    if (at > from) parts.push(text.slice(from, at));
+    parts.push(<mark key={`${keyPrefix}-mark-${index}`}>{text.slice(at, at + needle.length)}</mark>);
+    from = at + needle.length;
+    at = lower.indexOf(target, from);
+    index += 1;
+  }
+  if (!parts.length) return text;
+  if (from < text.length) parts.push(text.slice(from));
+  return parts;
+}
+
+/**
+ * Display-time Markdown: the stored/exported string is never rewritten.
+ * `links={false}` is for cards that are themselves buttons (no nested anchors).
+ */
+export function RichText({
+  text,
+  query = '',
+  links = true,
+  localLinkBase
+}: {
+  text: string;
+  query?: string;
+  links?: boolean;
+  localLinkBase?: string;
+}) {
+  const tokens = tokenizeInline(text);
+  return (
+    <>
+      {tokens.map((token, index) => {
+        if (token.type === 'link') {
+          const label = highlighted(token.text, query, `link-${index}`);
+          if (!links) return <Fragment key={`link-${index}`}>{label}</Fragment>;
+          if (token.kind === 'external' || token.kind === 'mailto') {
+            return (
+              <a
+                key={`link-${index}`}
+                className="inline-link"
+                href={token.destination}
+                target={token.kind === 'mailto' ? undefined : '_blank'}
+                rel={token.kind === 'mailto' ? undefined : 'noopener noreferrer'}
+              >
+                {label}
+              </a>
+            );
+          }
+          if (token.kind === 'local' && localLinkBase) {
+            return (
+              <LegacyAttachmentLink
+                key={`link-${index}`}
+                label={token.text}
+                sourcePath={localLinkBase}
+                target={token.destination}
+              />
+            );
+          }
+          return (
+            <span
+              key={`link-${index}`}
+              className={`inline-link is-${token.kind}`}
+              title={token.kind === 'local' ? '相对链接：附件尚未接入网页' : '为安全起见，此链接不会打开'}
+            >
+              {label}
+            </span>
+          );
+        }
+        if (token.type === 'tag') {
+          return <span className="inline-tag" key={`tag-${index}`}>{token.text}</span>;
+        }
+        if (token.type === 'strong') {
+          return <strong key={`strong-${index}`}>{highlighted(token.text, query, `strong-${index}`)}</strong>;
+        }
+        if (token.type === 'code') {
+          return <code className="inline-code" key={`code-${index}`}>{highlighted(token.text, query, `code-${index}`)}</code>;
+        }
+        return <Fragment key={`text-${index}`}>{highlighted(token.text, query, `text-${index}`)}</Fragment>;
+      })}
+    </>
+  );
+}

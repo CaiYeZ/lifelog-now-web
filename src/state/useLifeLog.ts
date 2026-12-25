@@ -2,15 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LifeLogRepository } from '../data/repository';
 import { parseBackupFile } from '../domain/backup';
 import { createEntry, draftIsEmpty } from '../domain/entries';
+import {
+  mergeLegacyDocuments,
+  planLegacyImport,
+  type ImportedLegacyFile
+} from '../domain/legacy';
 import { deleteEntry, editEntry, mergeCollections, stableStringify } from '../domain/merge';
+import { applyImportedPreferences } from '../domain/preferences';
 import { sortEntries } from '../domain/markdown';
 import { dayKeyAt } from '../domain/time';
 import type {
   ActiveBackground,
   Entry,
+  LegacyDocument,
   LocalSettings,
   LogDraft
 } from '../domain/types';
+import { backgroundKindOf } from '../domain/types';
 import {
   DriveRequestError,
   fetchDriveAccessToken,
@@ -48,7 +56,8 @@ function defaultSettings(): LocalSettings {
     deviceName: defaultDeviceName(),
     googleClientId: envId,
     driveFolderName: 'Lifelog 同步',
-    lastSyncAt: null
+    lastSyncAt: null,
+    lastBackupAt: null
   };
 }
 
@@ -66,7 +75,11 @@ function readSettings(): LocalSettings {
         saved.dayBoundaryHour! >= 0 &&
         saved.dayBoundaryHour! <= 12
           ? saved.dayBoundaryHour!
-          : defaults.dayBoundaryHour
+          : defaults.dayBoundaryHour,
+      lastBackupAt:
+        typeof saved.lastBackupAt === 'number' && Number.isFinite(saved.lastBackupAt)
+          ? saved.lastBackupAt
+          : null
     };
   } catch {
     return defaults;
@@ -88,6 +101,7 @@ function readBackground(deviceId: string): ActiveBackground | null {
     }
     return {
       label: parsed.label,
+      kind: backgroundKindOf((parsed as Partial<ActiveBackground>).kind),
       since: parsed.since,
       offsetMinutes:
         typeof parsed.offsetMinutes === 'number' ? parsed.offsetMinutes : new Date().getTimezoneOffset(),
@@ -145,6 +159,8 @@ export function useLifeLog() {
 
   const [entries, setEntries] = useState<Entry[]>([]);
   const entriesRef = useRef<Entry[]>([]);
+  const [legacyDocuments, setLegacyDocuments] = useState<LegacyDocument[]>([]);
+  const legacyDocumentsRef = useRef<LegacyDocument[]>([]);
   const [ready, setReady] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [settings, setSettings] = useState<LocalSettings>(() => readSettings());
@@ -154,12 +170,14 @@ export function useLifeLog() {
   );
   const activeBackgroundRef = useRef(activeBackground);
   const repositoryRef = useRef<LifeLogRepository | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   const restoredTokenRef = useRef<string | null>(readSessionToken(settings.googleClientId));
   const [online, setOnline] = useState(() => navigator.onLine);
   const [connected, setConnected] = useState(() => Boolean(restoredTokenRef.current));
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
+  const lastAutoPullRef = useRef(0);
   const tokenRef = useRef<string | null>(restoredTokenRef.current);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncWarnings, setSyncWarnings] = useState<string[]>([]);
@@ -172,6 +190,27 @@ export function useLifeLog() {
     const sorted = sortEntries(next);
     entriesRef.current = sorted;
     setEntries(sorted);
+  }, []);
+
+  const applyLegacyDocuments = useCallback((next: LegacyDocument[]) => {
+    const sorted = [...next].sort((a, b) => a.dayKey.localeCompare(b.dayKey));
+    legacyDocumentsRef.current = sorted;
+    setLegacyDocuments(sorted);
+  }, []);
+
+  const notifyPeers = useCallback(() => {
+    channelRef.current?.postMessage({ type: 'lifelog-changed', at: Date.now() });
+  }, []);
+
+  const withWriteLock = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      const request = navigator.locks.request.bind(navigator.locks) as (
+        name: string,
+        callback: () => Promise<T>
+      ) => Promise<T>;
+      return request('lifelog-write', task);
+    }
+    return task();
   }, []);
 
   const setDirtyFlag = useCallback((value: boolean) => {
@@ -206,10 +245,14 @@ export function useLifeLog() {
     void LifeLogRepository.open()
       .then(async (repo) => {
         repository = repo;
-        const stored = await repo.all();
+        const [stored, storedLegacy] = await Promise.all([
+          repo.all(),
+          repo.allLegacyDocuments()
+        ]);
         if (disposed) return;
         repositoryRef.current = repo;
         applyEntries(stored);
+        applyLegacyDocuments(storedLegacy);
         setReady(true);
       })
       .catch((error) => {
@@ -222,7 +265,40 @@ export function useLifeLog() {
       repository?.close();
       repositoryRef.current = null;
     };
-  }, [applyEntries]);
+  }, [applyEntries, applyLegacyDocuments]);
+
+  /** Pick up writes committed by another tab and refresh local UI from IndexedDB. */
+  const refreshFromRepository = useCallback(async () => {
+    const repo = repositoryRef.current;
+    if (!repo) return;
+    try {
+      const [stored, storedLegacy] = await Promise.all([
+        repo.all(),
+        repo.allLegacyDocuments()
+      ]);
+      applyEntries(stored);
+      applyLegacyDocuments(storedLegacy);
+      const storedBackground = readBackground(deviceIdRef.current);
+      activeBackgroundRef.current = storedBackground;
+      setActiveBackground(storedBackground);
+    } catch {
+      // A failed refresh never erases what is already on screen; the next
+      // successful mutation or reload will read the database again.
+    }
+  }, [applyEntries, applyLegacyDocuments]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('lifelog-web-tabs');
+    channelRef.current = channel;
+    channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type === 'lifelog-changed') void refreshFromRepository();
+    };
+    return () => {
+      channel.close();
+      if (channelRef.current === channel) channelRef.current = null;
+    };
+  }, [refreshFromRepository]);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -274,112 +350,176 @@ export function useLifeLog() {
         },
         deviceIdRef.current
       );
-      await repo.put(entry);
-      applyEntries([...entriesRef.current, entry]);
-      markLocalChange();
-      if (entry.mode === 'now' && entry.background) {
-        applyBackground({
-          label: entry.background,
-          since: entry.observedAt,
-          offsetMinutes: entry.offsetMinutes,
-          entryId: entry.id
-        });
-      }
-      return entry;
+      return withWriteLock(async () => {
+        // Read the latest committed rows inside the cross-tab lock; this keeps a
+        // second tab's just-saved entry from disappearing from memory.
+        const stored = await repo.all();
+        await repo.put(entry);
+        applyEntries([...stored, entry]);
+        markLocalChange();
+        if (entry.mode === 'now' && entry.background) {
+          applyBackground({
+            label: entry.background,
+            kind: backgroundKindOf(entry.backgroundKind),
+            since: entry.observedAt,
+            offsetMinutes: entry.offsetMinutes,
+            entryId: entry.id
+          });
+        }
+        notifyPeers();
+        return entry;
+      });
     },
-    [applyBackground, applyEntries, markLocalChange]
+    [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]
   );
 
   const editExisting = useCallback(
     async (id: string, draft: LogDraft): Promise<Entry | null> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
-      const current = entriesRef.current.find((entry) => entry.id === id);
-      if (!current) throw new Error('这条记录已经不存在。');
-      const next = editEntry(current, draft, deviceIdRef.current);
-      if (next === current) return current;
-      if (draftIsEmpty({ ...draft, items: next.items })) {
-        throw new Error('记录不能留空；如果不再需要，可以删除这一条。');
-      }
-      await repo.put(next);
-      applyEntries(entriesRef.current.map((entry) => (entry.id === id ? next : entry)));
-      markLocalChange();
-      if (activeBackgroundRef.current?.entryId === id) {
-        if (next.background) {
-          applyBackground({ ...activeBackgroundRef.current, label: next.background });
-        } else {
-          applyBackground(null);
+      return withWriteLock(async () => {
+        const current = await repo.get(id);
+        if (!current) throw new Error('这条记录已经不存在。');
+        const next = editEntry(current, draft, deviceIdRef.current);
+        if (next === current) return current;
+        if (draftIsEmpty({ ...draft, items: next.items })) {
+          throw new Error('记录不能留空；如果不再需要，可以删除这一条。');
         }
-      }
-      return next;
+        await repo.put(next);
+        const stored = await repo.all();
+        applyEntries(stored);
+        markLocalChange();
+        const active = readBackground(deviceIdRef.current);
+        if (active?.entryId === id) {
+          if (next.background) {
+            applyBackground({
+              ...active,
+              label: next.background,
+              kind: backgroundKindOf(next.backgroundKind)
+            });
+          } else {
+            applyBackground(null);
+          }
+        }
+        notifyPeers();
+        return next;
+      });
     },
-    [applyBackground, applyEntries, markLocalChange]
+    [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]
   );
 
   const removeExisting = useCallback(
     async (id: string): Promise<void> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
-      const current = entriesRef.current.find((entry) => entry.id === id);
-      if (!current) return;
-      const next = deleteEntry(current, deviceIdRef.current);
-      await repo.put(next);
-      applyEntries(entriesRef.current.map((entry) => (entry.id === id ? next : entry)));
-      markLocalChange();
-      if (activeBackgroundRef.current?.entryId === id) applyBackground(null);
+      await withWriteLock(async () => {
+        const current = await repo.get(id);
+        if (!current) return;
+        const next = deleteEntry(current, deviceIdRef.current);
+        await repo.put(next);
+        applyEntries(await repo.all());
+        markLocalChange();
+        const active = readBackground(deviceIdRef.current);
+        if (active?.entryId === id) applyBackground(null);
+        notifyPeers();
+      });
     },
-    [applyBackground, applyEntries, markLocalChange]
+    [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]
   );
 
   const stopBackground = useCallback(async (): Promise<Entry | null> => {
-    const active = activeBackgroundRef.current;
-    if (!active) return null;
     const repo = repositoryRef.current;
     if (!repo) throw new Error('本机记录库尚未准备好。');
-    const now = new Date();
-    const offsetMinutes = now.getTimezoneOffset();
-    const entry = createEntry(
-      {
-        now,
-        dayKey: dayKeyAt(now.getTime(), offsetMinutes, settingsRef.current.dayBoundaryHour),
-        mode: 'cutoff',
-        items: [`结束背景播放：${active.label}`],
-        note: '',
-        background: null,
-        location: null
-      },
-      deviceIdRef.current
-    );
-    await repo.put(entry);
-    applyEntries([...entriesRef.current, entry]);
-    markLocalChange();
-    applyBackground(null);
-    return entry;
-  }, [applyBackground, applyEntries, markLocalChange]);
+    return withWriteLock(async () => {
+      // localStorage is shared by tabs and acted as the cross-tab "still active"
+      // flag. Re-read inside the lock so two stop buttons cannot both add a row.
+      const active = readBackground(deviceIdRef.current);
+      if (!active) {
+        activeBackgroundRef.current = null;
+        setActiveBackground(null);
+        return null;
+      }
+      const now = new Date();
+      const offsetMinutes = now.getTimezoneOffset();
+      const entry = createEntry(
+        {
+          now,
+          dayKey: dayKeyAt(now.getTime(), offsetMinutes, settingsRef.current.dayBoundaryHour),
+          mode: 'cutoff',
+          items: [
+            `${active.kind === 'waiting' ? '结束等待' : '结束背景播放'}：${active.label}`
+          ],
+          note: '',
+          background: null,
+          location: null
+        },
+        deviceIdRef.current
+      );
+      await repo.put(entry);
+      applyEntries(await repo.all());
+      markLocalChange();
+      applyBackground(null);
+      notifyPeers();
+      return entry;
+    });
+  }, [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]);
 
   const mergeIncoming = useCallback(
     async (
-      incoming: Entry[]
-    ): Promise<{ added: number; updated: number; conflicts: number }> => {
+      incoming: Entry[],
+      incomingLegacyDocuments: LegacyDocument[] = []
+    ): Promise<{
+      added: number;
+      updated: number;
+      conflicts: number;
+      legacyAdded: number;
+      legacyUpdated: number;
+    }> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
-      const previous = new Map(entriesRef.current.map((entry) => [entry.id, entry]));
-      const result = mergeCollections(entriesRef.current, incoming);
-      let added = 0;
-      let updated = 0;
-      for (const entry of result.entries) {
-        const old = previous.get(entry.id);
-        if (!old) added += 1;
-        else if (stableStringify(old) !== stableStringify(entry)) updated += 1;
-      }
-      if (result.changedLocal) {
-        await repo.putMany(result.entries);
-        applyEntries(result.entries);
-        markLocalChange();
-      }
-      return { added, updated, conflicts: result.conflicts };
+      return withWriteLock(async () => {
+        const stored = await repo.all();
+        const storedLegacy = await repo.allLegacyDocuments();
+        const previous = new Map(stored.map((entry) => [entry.id, entry]));
+        const previousLegacy = new Map(storedLegacy.map((document) => [document.id, document]));
+        const result = mergeCollections(stored, incoming);
+        let added = 0;
+        let updated = 0;
+        for (const entry of result.entries) {
+          const old = previous.get(entry.id);
+          if (!old) added += 1;
+          else if (stableStringify(old) !== stableStringify(entry)) updated += 1;
+        }
+        const legacyResult = mergeLegacyDocuments(storedLegacy, incomingLegacyDocuments);
+        let legacyAdded = 0;
+        let legacyUpdated = 0;
+        for (const document of legacyResult.documents) {
+          const old = previousLegacy.get(document.id);
+          if (!old) legacyAdded += 1;
+          else if (stableStringify(old) !== stableStringify(document)) legacyUpdated += 1;
+        }
+        if (result.changedLocal) {
+          await repo.putMany(result.entries);
+          applyEntries(result.entries);
+        }
+        if (legacyResult.changedLocal) {
+          await repo.putManyLegacyDocuments(legacyResult.documents);
+          applyLegacyDocuments(legacyResult.documents);
+        }
+        if (result.changedLocal || legacyResult.changedLocal) {
+          markLocalChange();
+          notifyPeers();
+        }
+        return {
+          added,
+          updated,
+          conflicts: result.conflicts,
+          legacyAdded,
+          legacyUpdated
+        };
+      });
     },
-    [applyEntries, markLocalChange]
+    [applyEntries, applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
   const importBackupText = useCallback(
@@ -391,9 +531,68 @@ export function useLifeLog() {
         throw new Error('文件不是有效的 JSON，未导入任何内容。');
       }
       const backup = parseBackupFile(value);
-      return mergeIncoming(backup.entries);
+      const merged = await mergeIncoming(backup.entries, backup.legacyDocuments);
+      const preferenceResult = applyImportedPreferences(backup.preferences);
+      return { ...merged, ...preferenceResult };
     },
     [mergeIncoming]
+  );
+
+  const importLegacyDocuments = useCallback(
+    async (
+      files: ImportedLegacyFile[]
+    ): Promise<{ added: number; updated: number; unchanged: number; skippedRecorded: number }> => {
+      const repo = repositoryRef.current;
+      if (!repo) throw new Error('本机记录库尚未准备好。');
+      return withWriteLock(async () => {
+        const [stored, storedEntries] = await Promise.all([
+          repo.allLegacyDocuments(),
+          repo.all()
+        ]);
+        const recordedDays = storedEntries
+          .filter((entry) => entry.deletedAt === null)
+          .map((entry) => entry.dayKey);
+        const plan = planLegacyImport(stored, files, Date.now(), recordedDays);
+        const touched = [...plan.additions, ...plan.updates];
+        if (touched.length) {
+          await repo.putManyLegacyDocuments(plan.next);
+          applyLegacyDocuments(plan.next);
+          markLocalChange();
+          notifyPeers();
+        }
+        return {
+          added: plan.additions.length,
+          updated: plan.updates.length,
+          unchanged: plan.unchanged.length,
+          skippedRecorded: plan.skippedRecorded.length
+        };
+      });
+    },
+    [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
+  );
+
+  const removeLegacyDocument = useCallback(
+    async (id: string): Promise<boolean> => {
+      const repo = repositoryRef.current;
+      if (!repo) throw new Error('本机记录库尚未准备好。');
+      return withWriteLock(async () => {
+        const stored = await repo.allLegacyDocuments();
+        const current = stored.find((document) => document.id === id);
+        if (!current || current.deletedAt) return false;
+        const deletedAt = Date.now();
+        const next = stored.map((document) =>
+          document.id === id
+            ? { ...document, deletedAt, importedAt: deletedAt }
+            : document
+        );
+        await repo.putManyLegacyDocuments(next.filter((document) => document.id === id));
+        applyLegacyDocuments(next);
+        markLocalChange();
+        notifyPeers();
+        return true;
+      });
+    },
+    [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
   const syncWithDrive = useCallback(async (): Promise<SyncResult> => {
@@ -422,11 +621,21 @@ export function useLifeLog() {
       let result: SyncResult;
       try {
         result = await synchronizeSnapshots(entriesRef.current, deviceIdRef.current, remote, {
-          onMerged: async (merged) => {
+          localLegacyDocuments: legacyDocumentsRef.current,
+          onMerged: async (merged, mergedLegacyDocuments) => {
             const combined = mergeCollections(merged, entriesRef.current);
+            const combinedLegacy = mergeLegacyDocuments(
+              mergedLegacyDocuments,
+              legacyDocumentsRef.current
+            );
             await repo.putMany(combined.entries);
+            await repo.putManyLegacyDocuments(combinedLegacy.documents);
             applyEntries(combined.entries);
-            return combined.entries;
+            applyLegacyDocuments(combinedLegacy.documents);
+            return {
+              entries: combined.entries,
+              legacyDocuments: combinedLegacy.documents
+            };
           }
         });
       } catch (error) {
@@ -462,7 +671,7 @@ export function useLifeLog() {
       syncingRef.current = false;
       setSyncing(false);
     }
-  }, [applyEntries, setDirtyFlag, updateSettings]);
+  }, [applyEntries, applyLegacyDocuments, setDirtyFlag, updateSettings]);
 
   useEffect(() => {
     if (!ready || !connected || !online || !dirty || syncing) return;
@@ -472,8 +681,36 @@ export function useLifeLog() {
     return () => window.clearTimeout(timer);
   }, [connected, dirty, localVersion, online, ready, syncWithDrive, syncing]);
 
+  // A write-triggered upload never notices edits made on the other device.
+  // With a still-valid session token, pull once when opening and whenever the
+  // app returns to the foreground or the network comes back.
+  useEffect(() => {
+    if (!ready || !connected || !online) return;
+    const pullIfDue = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastAutoPullRef.current < 10_000) return;
+      lastAutoPullRef.current = Date.now();
+      void syncWithDrive().catch(() => undefined);
+    };
+    const initialTimer = window.setTimeout(pullIfDue, 500);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pullIfDue();
+    };
+    window.addEventListener('focus', pullIfDue);
+    window.addEventListener('online', pullIfDue);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.removeEventListener('focus', pullIfDue);
+      window.removeEventListener('online', pullIfDue);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [connected, online, ready, syncWithDrive]);
+
   return {
     entries,
+    legacyDocuments: legacyDocuments.filter((document) => !document.deletedAt),
+    allLegacyDocuments: legacyDocuments,
     ready,
     storageError,
     deviceId,
@@ -485,6 +722,8 @@ export function useLifeLog() {
     activeBackground,
     stopBackground,
     importBackupText,
+    importLegacyDocuments,
+    removeLegacyDocument,
     online,
     connected,
     syncing,
