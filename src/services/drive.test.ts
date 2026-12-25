@@ -1,0 +1,233 @@
+import { describe, expect, it } from 'vitest';
+import { createEntry } from '../domain/entries';
+import { editEntry } from '../domain/merge';
+import type { Entry } from '../domain/types';
+import {
+  DriveRequestError,
+  GoogleDriveRemote,
+  snapshotName,
+  synchronizeSnapshots,
+  type RemoteFile,
+  type SnapshotRemote
+} from './drive';
+
+class MemoryRemote implements SnapshotRemote {
+  files = new Map<string, { id: string; content: string }>();
+  counter = 0;
+  failUpload = false;
+
+  async listSnapshots(): Promise<RemoteFile[]> {
+    return [...this.files].map(([name, file]) => ({ id: file.id, name }));
+  }
+
+  async download(id: string): Promise<string> {
+    const file = [...this.files.values()].find((candidate) => candidate.id === id);
+    if (!file) throw new Error('not found');
+    return file.content;
+  }
+
+  async upload(name: string, content: string, existingId?: string): Promise<RemoteFile> {
+    if (this.failUpload) throw new Error('network upload failed');
+    const id = existingId ?? `file-${++this.counter}`;
+    this.files.set(name, { id, content });
+    return { id, name };
+  }
+}
+
+function make(id: string, text: string, actor = 'A'): Entry {
+  return {
+    ...createEntry(
+      {
+        now: new Date(2026, 11, 25, 17, 25),
+        dayKey: '2026-12-25',
+        mode: 'cutoff',
+        items: [text],
+        note: '',
+        background: null,
+        location: null
+      },
+      actor
+    ),
+    id
+  };
+}
+
+describe('device-snapshot synchronization', () => {
+  it('uploads a device snapshot and lets another device pull it without a server', async () => {
+    const remote = new MemoryRemote();
+    const a = make('a', 'A 在手机上记的');
+    const first = await synchronizeSnapshots([a], 'device-A', remote);
+    expect(first.uploaded).toBe(true);
+    expect(remote.files.has(snapshotName('device-A'))).toBe(true);
+
+    const pulled = await synchronizeSnapshots([], 'device-B', remote);
+    expect(pulled.changedLocal).toBe(true);
+    expect(pulled.entries[0].items).toEqual(['A 在手机上记的']);
+    expect(remote.files.size).toBe(2);
+  });
+
+  it('each device only overwrites its own file and both converge after a real conflict', async () => {
+    const remote = new MemoryRemote();
+    const original = make('shared', '原稿');
+    await synchronizeSnapshots([original], 'A', remote);
+    const pulledB = await synchronizeSnapshots([], 'B', remote);
+
+    const changedByA = editEntry(original, {
+      mode: 'cutoff',
+      items: ['A 在电脑上改'],
+      note: '',
+      background: null,
+      location: null
+    }, 'A', 3000);
+    const changedByB = editEntry(pulledB.entries[0], {
+      mode: 'cutoff',
+      items: ['B 在手机上改'],
+      note: '',
+      background: null,
+      location: null
+    }, 'B', 3000);
+    const aId = remote.files.get(snapshotName('A'))!.id;
+    const bId = remote.files.get(snapshotName('B'))!.id;
+    await synchronizeSnapshots([changedByB], 'B', remote);
+    expect(remote.files.get(snapshotName('B'))!.id).toBe(bId);
+
+    const mergedA = await synchronizeSnapshots([changedByA], 'A', remote);
+    expect(mergedA.conflicts).toBe(1);
+    expect(mergedA.entries[0].history.length).toBeGreaterThanOrEqual(2);
+    const allTexts = [
+      mergedA.entries[0].items.join(''),
+      ...mergedA.entries[0].history.flatMap((revision) => revision.items)
+    ];
+    expect(allTexts).toContain('A 在电脑上改');
+    expect(allTexts).toContain('B 在手机上改');
+    expect(remote.files.get(snapshotName('A'))!.id).toBe(aId);
+
+    const mergedB = await synchronizeSnapshots(mergedA.entries, 'B', remote);
+    expect(JSON.stringify(mergedB.entries)).toBe(JSON.stringify(mergedA.entries));
+  });
+
+  it('persists merged records before upload and includes local writes made during sync', async () => {
+    const remote = new MemoryRemote();
+    const first = make('first', '来自 A');
+    await synchronizeSnapshots([first], 'A', remote);
+    const duringSync = make('second', '同步途中新写的');
+    let latest: Entry[] = [];
+    const result = await synchronizeSnapshots([], 'B', remote, {
+      onMerged: async (merged) => {
+        latest = [...merged, duringSync];
+        return latest;
+      }
+    });
+    expect(result.entries).toHaveLength(2);
+    expect(result.changedLocal).toBe(true);
+    const uploaded = JSON.parse(remote.files.get(snapshotName('B'))!.content);
+    expect(uploaded.entries.map((entry: Entry) => entry.id).sort()).toEqual(['first', 'second']);
+  });
+
+  it('returns pulled records even if uploading this device snapshot fails', async () => {
+    const remote = new MemoryRemote();
+    const entry = make('remote', '另一台设备');
+    await synchronizeSnapshots([entry], 'A', remote);
+    remote.failUpload = true;
+    const result = await synchronizeSnapshots([], 'B', remote);
+    expect(result.uploaded).toBe(false);
+    expect(result.uploadError).toContain('network upload failed');
+    expect(result.entries).toHaveLength(1);
+  });
+
+  it('skips another device’s unreadable file with a warning instead of crashing', async () => {
+    const remote = new MemoryRemote();
+    remote.files.set('lifelog-device-broken.json', { id: 'bad', content: '{broken' });
+    const local = make('ok', '本机仍可同步');
+    const result = await synchronizeSnapshots([local], 'A', remote);
+    expect(result.uploaded).toBe(true);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.entries[0].items).toEqual(['本机仍可同步']);
+  });
+
+  it('refuses to overwrite this device’s own corrupt snapshot', async () => {
+    const remote = new MemoryRemote();
+    remote.files.set(snapshotName('A'), { id: 'own', content: 'not json' });
+    await expect(synchronizeSnapshots([], 'A', remote)).rejects.toThrow('已停止以免覆盖');
+    expect(remote.files.get(snapshotName('A'))!.content).toBe('not json');
+  });
+});
+
+describe('Google Drive REST adapter', () => {
+  it('uses the narrow drive.file token, creates a dedicated folder and updates only named files', async () => {
+    const calls: { url: string; method: string; authorization: string | null }[] = [];
+    const fetchMock = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const headers = init?.headers as Record<string, string>;
+      calls.push({ url, method, authorization: headers.Authorization });
+      if (url.includes('/drive/v3/files?') && method === 'GET' && url.includes('mimeType')) {
+        return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      }
+      if (url.includes('/drive/v3/files?fields=id,name') && method === 'POST' && !url.includes('upload')) {
+        return new Response(JSON.stringify({ id: 'folder-1', name: 'Lifelog 同步' }), { status: 200 });
+      }
+      if (url.includes('/drive/v3/files?') && method === 'GET' && url.includes('folder-1')) {
+        return new Response(JSON.stringify({ files: [{ id: 'f1', name: 'lifelog-device-A.json' }, { id: 'x', name: 'other.txt' }] }), { status: 200 });
+      }
+      if (url.includes('upload/drive/v3/files/f1') && method === 'PATCH') {
+        return new Response(JSON.stringify({ id: 'f1', name: 'lifelog-device-A.json' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { message: 'unexpected request' } }), { status: 500 });
+    };
+    const remote = new GoogleDriveRemote('token-123', 'Lifelog 同步', fetchMock);
+    const listed = await remote.listSnapshots();
+    expect(listed).toEqual([{ id: 'f1', name: 'lifelog-device-A.json' }]);
+    await remote.upload('lifelog-device-A.json', '{"ok":true}', 'f1');
+    expect(calls.every((call) => call.authorization === 'Bearer token-123')).toBe(true);
+    expect(
+      calls.some((call) => {
+        const query = new URL(call.url).searchParams.get('q') ?? '';
+        return query.includes("mimeType = 'application/vnd.google-apps.folder'");
+      })
+    ).toBe(true);
+    expect(calls.some((call) => call.method === 'PATCH' && call.url.includes('uploadType=media'))).toBe(true);
+    expect(calls.every((call) => !call.url.includes('googleapis.com/auth'))).toBe(true);
+  });
+
+  it('maps an expired token to an explicit reconnection error', async () => {
+    const fetchMock = async () => new Response(JSON.stringify({ error: { message: 'Invalid Credentials' } }), { status: 401 });
+    const remote = new GoogleDriveRemote('expired', 'Lifelog 同步', fetchMock);
+    await expect(remote.listSnapshots()).rejects.toMatchObject({
+      name: 'DriveRequestError',
+      status: 401
+    });
+    try {
+      await remote.listSnapshots();
+    } catch (error) {
+      expect(error).toBeInstanceOf(DriveRequestError);
+      expect((error as Error).message).toContain('重新连接');
+    }
+  });
+
+  it('follows nextPageToken until all device snapshots are listed', async () => {
+    const fetchMock = async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const query = url.searchParams.get('q') ?? '';
+      if (query.includes('mimeType')) {
+        return new Response(JSON.stringify({ files: [{ id: 'shared-folder', name: 'Lifelog 同步' }] }), { status: 200 });
+      }
+      if (!url.searchParams.get('pageToken')) {
+        return new Response(
+          JSON.stringify({
+            files: [{ id: 'f1', name: 'lifelog-device-A.json' }],
+            nextPageToken: 'next-page'
+          }),
+          { status: 200 }
+        );
+      }
+      expect(url.searchParams.get('pageToken')).toBe('next-page');
+      return new Response(
+        JSON.stringify({ files: [{ id: 'f2', name: 'lifelog-device-B.json' }] }),
+        { status: 200 }
+      );
+    };
+    const remote = new GoogleDriveRemote('token', 'Lifelog 同步', fetchMock);
+    expect((await remote.listSnapshots()).map((file) => file.id)).toEqual(['f1', 'f2']);
+  });
+});

@@ -1,0 +1,11 @@
+node_modules/
+site/
+.vite/
+coverage/
+archive-preview/
+playwright-report/
+test-results/
+*.log
+*.zip
+.env.local
+.env.*.local

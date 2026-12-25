@@ -1,0 +1,4 @@
+#!/bin/sh
+# Push every new commit to the branch's GitHub upstream. The Node script keeps
+# failures in .git/auto-push.log and never blocks or undoes the local commit.
+exec node "$(git rev-parse --show-toplevel)/scripts/git-auto-push.mjs"

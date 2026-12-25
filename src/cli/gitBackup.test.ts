@@ -1,0 +1,109 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { commitGeneratedFiles } from './gitBackup';
+
+const temporary: string[] = [];
+
+function tmp(name: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `lifelog-${name}-`));
+  temporary.push(dir);
+  return dir;
+}
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+}
+
+afterEach(() => {
+  for (const dir of temporary.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('one-way GitHub archive backup', () => {
+  it('commits only generated files and leaves other staged work untouched', () => {
+    const repo = tmp('repo');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    fs.writeFileSync(path.join(repo, 'vault-note.md'), 'original\n');
+    git(repo, ['add', 'vault-note.md']);
+    git(repo, ['commit', '-m', 'base']);
+    fs.writeFileSync(path.join(repo, 'vault-note.md'), 'unrelated staged edit\n');
+    git(repo, ['add', 'vault-note.md']);
+
+    const out = path.join(repo, 'Lifelog-export');
+    fs.mkdirSync(out);
+    const generated = path.join(out, '2026-12-25.md');
+    fs.writeFileSync(generated, '**17:25 截止**\n\n- 测试\n');
+    const result = commitGeneratedFiles({
+      outputDirectory: out,
+      files: [generated],
+      message: 'LifeLog: test archive'
+    });
+    expect(result.commit).toMatch(/^[0-9a-f]+$/);
+    expect(git(repo, ['show', '--name-only', '--format=', 'HEAD'])).toBe('Lifelog-export/2026-12-25.md');
+    const status = git(repo, ['status', '--porcelain']);
+    expect(status).toContain('M  vault-note.md');
+    expect(status).not.toContain('2026-12-25.md');
+  });
+
+  it('does nothing when generated Markdown has not changed', () => {
+    const repo = tmp('same');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    fs.writeFileSync(path.join(repo, 'base.txt'), 'base\n');
+    git(repo, ['add', 'base.txt']);
+    git(repo, ['commit', '-m', 'base']);
+    const generated = path.join(repo, '2026-12-25.md');
+    fs.writeFileSync(generated, 'same\n');
+    commitGeneratedFiles({ outputDirectory: repo, files: [generated], message: 'first' });
+    const before = git(repo, ['rev-parse', 'HEAD']);
+    const second = commitGeneratedFiles({ outputDirectory: repo, files: [generated], message: 'second' });
+    expect(second.commit).toBeNull();
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(before);
+  });
+
+  it('can push a commit to a separate bare repository when explicitly requested', () => {
+    const bare = tmp('bare');
+    git(bare, ['init', '--bare']);
+    const repo = tmp('push-repo');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    git(repo, ['remote', 'add', 'origin', bare]);
+    fs.writeFileSync(path.join(repo, 'readme.txt'), 'base\n');
+    git(repo, ['add', 'readme.txt']);
+    git(repo, ['commit', '-m', 'base']);
+    const generated = path.join(repo, 'archive', '2026-12-25.md');
+    fs.mkdirSync(path.dirname(generated));
+    fs.writeFileSync(generated, '**17:25 截止**\n\n- 推送测试\n');
+    const result = commitGeneratedFiles({
+      outputDirectory: path.dirname(generated),
+      files: [generated],
+      message: 'LifeLog: pushed archive',
+      push: true
+    });
+    expect(result.pushed).toBe(true);
+    expect(git(bare, ['log', '-1', '--format=%s'])).toBe('LifeLog: pushed archive');
+  });
+
+  it('rejects an output directory outside Git', () => {
+    const nonRepo = tmp('not-git');
+    // An empty temp directory might accidentally sit inside a repository on some systems;
+    // initialize a parent-less fresh place and assert only when Git agrees it is outside.
+    const probe = spawnSync('git', ['-C', nonRepo, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' });
+    if (probe.stdout.trim() === 'true') return;
+    expect(() =>
+      commitGeneratedFiles({
+        outputDirectory: nonRepo,
+        files: [path.join(nonRepo, '2026-12-25.md')],
+        message: 'should fail'
+      })
+    ).toThrow('不在 Git 仓库');
+  });
+});

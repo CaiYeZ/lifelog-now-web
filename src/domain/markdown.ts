@@ -1,0 +1,76 @@
+import { formatClock, parseDateKey } from './time';
+import { MODE_LABEL, type Entry } from './types';
+
+export interface MarkdownFile {
+  dayKey: string;
+  filename: string;
+  content: string;
+}
+
+export function activeEntries(entries: Entry[]): Entry[] {
+  return entries.filter((entry) => entry.deletedAt === null);
+}
+
+export function sortEntries(entries: Entry[]): Entry[] {
+  return [...entries].sort(
+    (a, b) => a.observedAt - b.observedAt || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)
+  );
+}
+
+function renderNote(note: string): string[] {
+  if (!note) return [];
+  return note.split('\n').map((line) => (line.trim() ? `> ${line}` : '>'));
+}
+
+/**
+ * Render one observation in the same visual language as the user's Typora logs:
+ * bold HH:mm + mode, plain bullet items, then an interleaved blockquote for thoughts.
+ */
+export function renderEntryMarkdown(entry: Entry): string {
+  const lines: string[] = [
+    `**${formatClock(entry.observedAt, entry.offsetMinutes)} ${MODE_LABEL[entry.mode]}**`,
+    ''
+  ];
+  const facts = [...entry.items];
+  if (entry.background) facts.push(`背景播放：${entry.background}`);
+  if (facts.length) {
+    lines.push(...facts.map((fact) => `- ${fact}`), '');
+  }
+  const noteLines = renderNote(entry.note);
+  if (noteLines.length) lines.push(...noteLines, '');
+  return lines.join('\n').trimEnd();
+}
+
+/**
+ * There are no guessed intervals or duration summaries here. Every fact stays under the
+ * exact clock reading and one of the three modes from the book.
+ */
+export function renderDailyMarkdown(entries: Entry[], dayKey: string): string {
+  parseDateKey(dayKey);
+  const active = sortEntries(
+    entries.filter((entry) => entry.deletedAt === null && entry.dayKey === dayKey)
+  );
+  if (!active.length) return '';
+
+  const sections: string[] = [];
+  let shownLocation: string | null = null;
+  for (const entry of active) {
+    if (entry.location && entry.location !== shownLocation) {
+      sections.push(`@${entry.location}`);
+      shownLocation = entry.location;
+    }
+    sections.push(renderEntryMarkdown(entry));
+  }
+  return `${sections.join('\n\n')}\n`;
+}
+
+export function generateMarkdownFiles(entries: Entry[]): MarkdownFile[] {
+  const days = [
+    ...new Set(activeEntries(entries).map((entry) => entry.dayKey))
+  ].sort();
+  return days.map((dayKey) => ({
+    dayKey,
+    filename: `${dayKey}.md`,
+    content: renderDailyMarkdown(entries, dayKey)
+  }));
+}

@@ -1,0 +1,57 @@
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createEntry } from '../domain/entries';
+import { LifeLogRepository } from './repository';
+
+const opened: LifeLogRepository[] = [];
+
+afterEach(async () => {
+  for (const repo of opened.splice(0)) await repo.destroy();
+});
+
+function make(text: string) {
+  return createEntry(
+    {
+      now: new Date(2026, 11, 25, 17, 25),
+      dayKey: '2026-12-25',
+      mode: 'cutoff',
+      items: [text],
+      note: '',
+      background: null,
+      location: null
+    },
+    'repo-test'
+  );
+}
+
+describe('IndexedDB repository', () => {
+  it('saves records locally and reads them back after reopening', async () => {
+    const name = `lifelog-test-${Date.now()}-${Math.random()}`;
+    const first = await LifeLogRepository.open(name);
+    opened.push(first);
+    const entry = make('离线瞬间');
+    await first.put(entry);
+    first.close();
+
+    const reopened = await LifeLogRepository.open(name);
+    const all = await reopened.all();
+    expect(all).toHaveLength(1);
+    expect(all[0].items).toEqual(['离线瞬间']);
+    expect(all[0].observedAt).toBe(entry.observedAt);
+    expect(all[0].history).toEqual([]);
+  });
+
+  it('stores updated revisions in place rather than creating duplicate rows', async () => {
+    const repo = await LifeLogRepository.open(`lifelog-test-${Date.now()}`);
+    opened.push(repo);
+    const original = make('第一版');
+    await repo.put(original);
+    const changed = { ...original, rev: 2, items: ['第二版'], history: [original] };
+    await repo.putMany([changed]);
+    const all = await repo.all();
+    expect(all).toHaveLength(1);
+    expect(all[0].rev).toBe(2);
+    expect(all[0].items).toEqual(['第二版']);
+    expect(all[0].history).toHaveLength(1);
+  });
+});

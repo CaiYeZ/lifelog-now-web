@@ -1,0 +1,176 @@
+import { cleanDraft, contentEqual, normalizeItems, snapshotOf } from './entries';
+import type { Entry, LogDraft, RevisionContent, RevisionSnapshot } from './types';
+
+export interface MergeResult {
+  entries: Entry[];
+  /** True when the local collection gained a new entry or a newer version. */
+  changedLocal: boolean;
+  /** Same revision number edited differently on two devices. Both versions are preserved. */
+  conflicts: number;
+}
+
+function revisionKey(revision: RevisionSnapshot): string {
+  return JSON.stringify(revision);
+}
+
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value as Record<string, unknown>)
+        .sort()
+        .map((key) => [key, canonicalValue((value as Record<string, unknown>)[key])])
+    );
+  }
+  return value;
+}
+
+/** Stable structural equality for change detection, independent of object key insertion order. */
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(canonicalValue(value));
+}
+
+function compareRevisions(a: RevisionSnapshot, b: RevisionSnapshot): number {
+  if (a.rev !== b.rev) return a.rev - b.rev;
+  // An edit and a deletion racing at the same revision must not erase the edit.
+  const aDeleted = a.deletedAt !== null;
+  const bDeleted = b.deletedAt !== null;
+  if (aDeleted !== bDeleted) return aDeleted ? -1 : 1;
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+  if (a.updatedBy !== b.updatedBy) return a.updatedBy < b.updatedBy ? -1 : 1;
+  const ak = JSON.stringify({ ...snapshotOf(a), rev: 0, updatedAt: 0, updatedBy: '' });
+  const bk = JSON.stringify({ ...snapshotOf(b), rev: 0, updatedAt: 0, updatedBy: '' });
+  return ak === bk ? 0 : ak < bk ? -1 : 1;
+}
+
+function deterministicHistory(history: RevisionSnapshot[]): RevisionSnapshot[] {
+  const byKey = new Map<string, RevisionSnapshot>();
+  for (const revision of history) {
+    const key = revisionKey(revision);
+    if (!byKey.has(key)) byKey.set(key, snapshotOf(revision));
+  }
+  return [...byKey.values()].sort((a, b) => {
+    if (a.rev !== b.rev) return a.rev - b.rev;
+    if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+    return a.updatedBy < b.updatedBy ? -1 : a.updatedBy > b.updatedBy ? 1 : 0;
+  });
+}
+
+/**
+ * Merge two versions of the same entry. Revision number is the primary clock; timestamps
+ * only break ties. Divergent edits at the same revision keep the loser in `history`.
+ * The result is deterministic regardless of which device merges first.
+ */
+export function mergeEntry(a: Entry, b: Entry): { entry: Entry; conflict: boolean } {
+  if (a.id !== b.id) throw new Error('cannot merge different entry ids');
+  const sameContent = contentEqual(a, b);
+  const conflict = a.rev === b.rev && !sameContent;
+  const winner = compareRevisions(a, b) >= 0 ? a : b;
+  const loser = winner === a ? b : a;
+  const history = deterministicHistory([
+    ...winner.history,
+    ...loser.history,
+    ...(sameContent ? [] : [snapshotOf(loser)])
+  ]);
+  const entry: Entry = {
+    ...snapshotOf(winner),
+    id: winner.id,
+    createdAt: Math.min(a.createdAt, b.createdAt),
+    history
+  };
+  return { entry, conflict };
+}
+
+export function mergeCollections(local: Entry[], remote: Entry[]): MergeResult {
+  const merged = new Map<string, Entry>();
+  for (const entry of local) {
+    const existing = merged.get(entry.id);
+    merged.set(entry.id, existing ? mergeEntry(existing, entry).entry : entry);
+  }
+
+  let changedLocal = false;
+  let conflicts = 0;
+  const before = new Map(local.map((entry) => [entry.id, stableStringify(entry)]));
+
+  for (const remoteEntry of remote) {
+    const current = merged.get(remoteEntry.id);
+    if (!current) {
+      merged.set(remoteEntry.id, remoteEntry);
+      continue;
+    }
+    const result = mergeEntry(current, remoteEntry);
+    merged.set(remoteEntry.id, result.entry);
+    if (result.conflict) conflicts += 1;
+  }
+
+  for (const [id, entry] of merged) {
+    if (before.get(id) !== stableStringify(entry)) changedLocal = true;
+  }
+
+  const entries = [...merged.values()].sort(
+    (a, b) => a.observedAt - b.observedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+  return { entries, changedLocal, conflicts };
+}
+
+/** Editing text never changes the original observation time or its time mode. */
+export function editEntry(
+  current: Entry,
+  draft: LogDraft,
+  deviceId: string,
+  now = Date.now()
+): Entry {
+  const cleaned = cleanDraft(draft);
+  const next: Entry = {
+    ...current,
+    ...cleaned,
+    mode: current.mode,
+    rev: current.rev + 1,
+    updatedAt: now,
+    updatedBy: deviceId
+  };
+  if (contentEqual(current, next)) return current;
+  return {
+    ...next,
+    history: deterministicHistory([...current.history, snapshotOf(current)])
+  };
+}
+
+export function deleteEntry(current: Entry, deviceId: string, now = Date.now()): Entry {
+  if (current.deletedAt !== null) return current;
+  return {
+    ...current,
+    deletedAt: now,
+    rev: current.rev + 1,
+    updatedAt: now,
+    updatedBy: deviceId,
+    history: deterministicHistory([...current.history, snapshotOf(current)])
+  };
+}
+
+export function restoreEntry(current: Entry, deviceId: string, now = Date.now()): Entry {
+  if (current.deletedAt === null) return current;
+  return {
+    ...current,
+    deletedAt: null,
+    rev: current.rev + 1,
+    updatedAt: now,
+    updatedBy: deviceId,
+    history: deterministicHistory([...current.history, snapshotOf(current)])
+  };
+}
+
+export function revisionFromContent(
+  content: RevisionContent,
+  rev: number,
+  updatedAt: number,
+  updatedBy: string
+): RevisionSnapshot {
+  return {
+    ...content,
+    items: normalizeItems(content.items),
+    rev,
+    updatedAt,
+    updatedBy
+  };
+}
