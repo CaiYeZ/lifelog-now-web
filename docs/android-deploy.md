@@ -15,13 +15,15 @@
 3. 把源码更改提交到 `main` 并推送到 GitHub。推送 `main` 会自动触发工作流：安装依赖 → 构建 → 上传 `site` → 部署 GitHub Pages。
 4. 等 1～3 分钟刷新线上地址。Service Worker 会先取最新页面，再替换本机缓存；你的 IndexedDB 记录不变，不需要重新连接 Google Drive。
 
-本地若要启用仓库的可选自动推送钩子，运行一次：
+当前工作目录已运行一次 `npm run hooks:install` 启用推送钩子；重新克隆仓库后也要再运行一次：
 
 ```powershell
 npm run hooks:install
 ```
 
-之后每次本地提交会尝试推送当前分支；推送失败不会撤销本地提交。首次使用 GitHub Pages Actions 时，仓库 Settings → Pages → Build and deployment → Source 应选 **GitHub Actions**。
+之后每次本地 `git commit` 完成后会自动推送当前分支。钩子不会自动提交未暂存的修改，不会强推；网络或权限失败也不会撤销本地提交，详情在 `.git/auto-push.log`，下一次提交会重试。临时关闭自动推送，可在当前 PowerShell 会话先运行 `$env:GIT_AUTO_PUSH='0'`。
+
+仓库 Settings → Pages → Build and deployment → Source 已设为 **GitHub Actions**。
 
 `site/` 是生成产物，已被 Git 忽略；不要把接口密钥、备份 JSON 或日志放进仓库。若把 `site/` 手工上传到其他 HTTPS 静态托管，直接全选其中 9 个文件即可。
 

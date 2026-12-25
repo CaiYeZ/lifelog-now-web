@@ -163,7 +163,15 @@ npm run archive -- "D:\Backups\lifelog-backup-2026-12-25.json" "E:\ObsidianValue
 - `push` 只在你明确写出时执行，使用该仓库已有的 `origin` 与你的 Git 凭证。建议仓库保持私有。该命令不替代完整 JSON 备份。
 - 直接运行 `npx tsx src/cli/archive.ts --input … --out … --commit --push` 时也可以使用常见的 `--` 选项。
 
-**本轮没有向你的真实 Obsidian 库或 GitHub 写入任何东西。** Git 提交、只提交指定路径、推送到临时裸仓库均已在独立临时仓库中验证；真正归档到你的库时需要你执行上面的命令。
+**归档命令不会在后台运行。** 它只有在你明确写出 `commit`、`push` 时才会操作你指定的归档仓库，不会写入原 Lifelogs，也不会替你提交未导出的内容。
+
+## Git 仓库、自动推送与发布
+
+- 源码仓库：<https://github.com/CaiYeZ/lifelog-now-web>，默认分支 `main`。
+- 当前目录已设置 `origin` 与 `origin/main` 上游，并启用了仓库内的 post-commit 钩子。修改文件后，仍由你执行 `git add` 和 `git commit`；**每次本地提交完成后会自动推送当前分支**，不需要再手动 `git push`。
+- 钩子不会自动提交未暂存的修改，也不会强推。断网或没有权限时，本地提交仍会保留，详情写入 `.git/auto-push.log`，下一次提交会再次尝试推送。
+- 临时关闭自动推送：在当前 PowerShell 会话先运行 `$env:GIT_AUTO_PUSH='0'`。重新克隆仓库后，运行一次 `npm run hooks:install` 即可启用钩子。
+- 推送到 `main` 后，[GitHub Actions 工作流](.github/workflows/deploy-pages.yml) 会安装依赖、构建 `site/` 并部署到 GitHub Pages。日常访问地址仍是 <https://caiyez.github.io/lifelog-now-web/>。
 
 ## 数据与隐私
 
@@ -200,7 +208,7 @@ npm run test:all  # 依次执行以上全部
 - 模拟 Drive 的分页、设备快照、拉取、推送、并行编辑保留、损坏文件跳过、上传失败仍保留已拉取记录、过期令牌错误。
 - 临时 Git 仓库中：只提交生成的 Markdown，不带走其他已暂存文件；推送到临时裸仓库。
 
-真实 Google 账号的 OAuth 同意与 Drive 双端同步已由用户实际测试通过。尚未由本项目代操作：对你的真实 GitHub 仓库执行归档推送；代码已在临时 Git 仓库和临时远端验证。
+真实 Google 账号的 OAuth 同意与 Drive 双端同步已由用户实际测试通过。源码的日常提交会由本仓库钩子推送到 GitHub，并由 GitHub Actions 构建发布；归档命令不会在后台运行，只有显式写出 `commit`、`push` 才会写入你指定的归档仓库。
 
 ## 项目结构
 
@@ -208,7 +216,7 @@ npm run test:all  # 依次执行以上全部
 .github/workflows/
   deploy-pages.yml 推送 main 后构建 site 并部署 GitHub Pages
 .githooks/, scripts/
-  git-auto-push.mjs, install-git-hooks.mjs  可选的自动推送辅助
+  git-auto-push.mjs, install-git-hooks.mjs  自动推送钩子与一次性安装脚本
   test-e2e.mjs      真实浏览器端到端检查
   make-icons.py     生成 PWA 图标
 src/
