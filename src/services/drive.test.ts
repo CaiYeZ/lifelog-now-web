@@ -67,6 +67,28 @@ describe('device-snapshot synchronization', () => {
     expect(remote.files.size).toBe(2);
   });
 
+  it('reports when each device synced and the names of all participating devices', async () => {
+    const remote = new MemoryRemote();
+    const first = await synchronizeSnapshots([], 'device-A', remote, {
+      now: 1000,
+      deviceName: '书房电脑'
+    });
+    expect(first.devices).toEqual([
+      { deviceId: 'device-A', deviceName: '书房电脑', generatedAt: 1000, isCurrent: true }
+    ]);
+
+    const second = await synchronizeSnapshots([], 'device-B', remote, {
+      now: 2000,
+      deviceName: '随身手机'
+    });
+    expect(second.devices).toEqual([
+      { deviceId: 'device-B', deviceName: '随身手机', generatedAt: 2000, isCurrent: true },
+      { deviceId: 'device-A', deviceName: '书房电脑', generatedAt: 1000, isCurrent: false }
+    ]);
+    const uploaded = JSON.parse(remote.files.get(snapshotName('device-B'))!.content);
+    expect(uploaded.deviceName).toBe('随身手机');
+  });
+
   it('each device only overwrites its own file and both converge after a real conflict', async () => {
     const remote = new MemoryRemote();
     const original = make('shared', '原稿');

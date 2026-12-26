@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEntry } from './entries';
 import {
   formatPurchaseLine,
+  normalizePurchaseAmount,
   normalizeQuantitySuffix,
   shoppingPlatformStats
 } from './shopping';
@@ -41,5 +42,29 @@ describe('shopping shorthand', () => {
       line: '[淘宝] 买@牙刷x2'
     });
     expect(formatPurchaseLine({ platform: '', product: '牙刷' })).toHaveProperty('error');
+  });
+
+  it('writes amounts in the original Lifelogs (¥amount) style after quantity', () => {
+    expect(normalizePurchaseAmount('19.9')).toEqual({ value: '19.9' });
+    expect(normalizePurchaseAmount(' ¥ 0018.80 元 ')).toEqual({ value: '18.80' });
+    expect(normalizePurchaseAmount('')).toEqual({ value: '' });
+    expect(normalizePurchaseAmount('十二')).toHaveProperty('error');
+    expect(normalizePurchaseAmount('12.345')).toHaveProperty('error');
+    expect(formatPurchaseLine({
+      platform: '京东',
+      product: '牙膏',
+      quantity: '2',
+      amount: '18.80'
+    })).toEqual({ line: '[京东] 买@牙膏x2(¥18.80)' });
+    expect(formatPurchaseLine({
+      platform: '淘宝',
+      product: '洗衣液',
+      amount: '99'
+    })).toEqual({ line: '[淘宝] 买@洗衣液(¥99)' });
+    expect(formatPurchaseLine({
+      platform: '淘宝',
+      product: '洗衣液',
+      amount: 'abc'
+    })).toHaveProperty('error');
   });
 });

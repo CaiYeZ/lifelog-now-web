@@ -1,7 +1,7 @@
 import { InvalidBackupError, makeSyncSnapshot, parseSyncSnapshot } from '../domain/backup';
 import { mergeLegacyDocuments } from '../domain/legacy';
 import { mergeCollections } from '../domain/merge';
-import type { Entry, LegacyDocument } from '../domain/types';
+import type { Entry, LegacyDocument, SyncDeviceInfo } from '../domain/types';
 
 export interface RemoteFile {
   id: string;
@@ -25,6 +25,7 @@ export interface SyncResult {
   fileCount: number;
   warnings: string[];
   uploadError?: string;
+  devices: SyncDeviceInfo[];
 }
 
 export function snapshotName(deviceId: string): string {
@@ -43,6 +44,7 @@ export async function synchronizeSnapshots(
   remote: SnapshotRemote,
   options: {
     now?: number;
+    deviceName?: string;
     localLegacyDocuments?: LegacyDocument[];
     /** Return the latest local data (it may have grown while downloading). */
     onMerged?: (
@@ -57,6 +59,7 @@ export async function synchronizeSnapshots(
   let changedLocal = false;
   let conflicts = 0;
   const warnings: string[] = [];
+  const devices = new Map<string, SyncDeviceInfo>();
   let ownFile: RemoteFile | undefined;
   const ownName = snapshotName(deviceId);
 
@@ -82,6 +85,12 @@ export async function synchronizeSnapshots(
       continue;
     }
     if (file.name === ownName) ownFile = file;
+    devices.set(parsed.deviceId, {
+      deviceId: parsed.deviceId,
+      deviceName: parsed.deviceName ?? null,
+      generatedAt: parsed.generatedAt,
+      isCurrent: parsed.deviceId === deviceId
+    });
     const result = mergeCollections(merged, parsed.entries);
     merged = result.entries;
     changedLocal ||= result.changedLocal;
@@ -101,11 +110,24 @@ export async function synchronizeSnapshots(
     }
   }
 
+  const syncTime = options.now ?? Date.now();
   const snapshot = makeSyncSnapshot(
     merged,
     deviceId,
-    options.now ?? Date.now(),
-    mergedLegacyDocuments
+    syncTime,
+    mergedLegacyDocuments,
+    options.deviceName ?? null
+  );
+  devices.set(deviceId, {
+    deviceId,
+    deviceName: snapshot.deviceName ?? null,
+    generatedAt: syncTime,
+    isCurrent: true
+  });
+  const deviceList = [...devices.values()].sort((a, b) =>
+    Number(b.isCurrent) - Number(a.isCurrent) ||
+    b.generatedAt - a.generatedAt ||
+    a.deviceId.localeCompare(b.deviceId)
   );
   try {
     await remote.upload(ownName, JSON.stringify(snapshot), ownFile?.id);
@@ -116,7 +138,8 @@ export async function synchronizeSnapshots(
       conflicts,
       uploaded: true,
       fileCount: files.length,
-      warnings
+      warnings,
+      devices: deviceList
     };
   } catch (error) {
     return {
@@ -127,7 +150,8 @@ export async function synchronizeSnapshots(
       uploaded: false,
       fileCount: files.length,
       warnings,
-      uploadError: errorMessage(error)
+      uploadError: errorMessage(error),
+      devices: deviceList
     };
   }
 }

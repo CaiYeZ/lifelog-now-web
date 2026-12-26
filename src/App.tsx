@@ -81,6 +81,27 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const root = document.documentElement;
+    const useKeyboardFocus = (event: KeyboardEvent) => {
+      if ([
+        'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+        'Home', 'End', 'PageUp', 'PageDown'
+      ].includes(event.key)) {
+        root.dataset.inputModality = 'keyboard';
+      }
+    };
+    const usePointerFocus = () => {
+      root.dataset.inputModality = 'pointer';
+    };
+    document.addEventListener('keydown', useKeyboardFocus, true);
+    window.addEventListener('pointerdown', usePointerFocus, true);
+    return () => {
+      document.removeEventListener('keydown', useKeyboardFocus, true);
+      window.removeEventListener('pointerdown', usePointerFocus, true);
+    };
+  }, []);
+
+  useEffect(() => {
     // Reset immediately on a view change. A lingering smooth scroll would
     // fight later in-page motion such as opening a month.
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -235,12 +256,27 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault();
+          const main = document.getElementById('main-content');
+          main?.focus({ preventScroll: true });
+          main?.scrollIntoView({ block: 'start' });
+        }}
+      >
+        跳到主要内容
+      </a>
       <aside className="sidebar">
         <button className="brand" type="button" onClick={() => navigate('capture')}>
           <span className="brand-seal">记</span>
           <span className="brand-copy">
             <strong>此刻</strong>
-            <small>LIFELOG · 日子经过，就留下痕迹</small>
+            <small className="brand-subtitle">
+              <span className="brand-wordmark">LIFELOG</span>
+              <span className="brand-tagline">日子经过，就留下痕迹</span>
+            </small>
           </span>
         </button>
 
@@ -325,7 +361,7 @@ export default function App() {
         </button>
       </div>
 
-      <main className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         {api.storageError && (
           <div className="storage-warning" role="alert">
             本机记录库出现问题：{api.storageError}。请不要关闭页面，先到设置里尝试导出备份。

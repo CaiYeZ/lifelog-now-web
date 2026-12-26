@@ -5,6 +5,8 @@ export interface InlineLinkToken {
   text: string;
   destination: string;
   kind: InlineLinkKind;
+  /** True for autolinks/bare URLs whose visible label is the destination itself. */
+  bare?: boolean;
 }
 
 export interface InlineTextToken {
@@ -92,11 +94,11 @@ export function tokenizeInline(text: string): InlineToken[] {
       });
     } else if (match[3] !== undefined) {
       const classified = classifyLinkDestination(match[3]);
-      tokens.push({ type: 'link', text: match[3], destination: classified.destination, kind: classified.kind });
+      tokens.push({ type: 'link', text: match[3], destination: classified.destination, kind: classified.kind, bare: true });
     } else if (match[4] !== undefined) {
       const { url, trailing } = trimBareUrl(match[4]);
       const classified = classifyLinkDestination(url);
-      tokens.push({ type: 'link', text: url, destination: classified.destination, kind: classified.kind });
+      tokens.push({ type: 'link', text: url, destination: classified.destination, kind: classified.kind, bare: true });
       pushText(trailing);
     } else if (match[5] !== undefined) {
       tokens.push({ type: 'strong', text: match[5] });

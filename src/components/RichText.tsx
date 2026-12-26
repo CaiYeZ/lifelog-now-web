@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { tokenizeInline } from '../domain/inline';
+import { applyTyporaSmartDashes } from '../domain/typography';
 import { LegacyAttachmentLink } from './LegacyAttachmentLink';
 
 function highlighted(text: string, query: string, keyPrefix: string): ReactNode {
@@ -31,19 +32,28 @@ export function RichText({
   text,
   query = '',
   links = true,
-  localLinkBase
+  localLinkBase,
+  smartDashes = true
 }: {
   text: string;
   query?: string;
   links?: boolean;
   localLinkBase?: string;
+  smartDashes?: boolean;
 }) {
   const tokens = tokenizeInline(text);
+  const displayQuery = smartDashes ? applyTyporaSmartDashes(query) : query;
+  const pretty = (value: string) => (smartDashes ? applyTyporaSmartDashes(value) : value);
   return (
     <>
       {tokens.map((token, index) => {
         if (token.type === 'link') {
-          const label = highlighted(token.text, query, `link-${index}`);
+          const labelText = token.bare ? token.text : pretty(token.text);
+          const label = highlighted(
+            labelText,
+            token.bare ? query : displayQuery,
+            `link-${index}`
+          );
           if (!links) return <Fragment key={`link-${index}`}>{label}</Fragment>;
           if (token.kind === 'external' || token.kind === 'mailto') {
             return (
@@ -53,6 +63,7 @@ export function RichText({
                 href={token.destination}
                 target={token.kind === 'mailto' ? undefined : '_blank'}
                 rel={token.kind === 'mailto' ? undefined : 'noopener noreferrer'}
+                title={token.kind === 'mailto' ? '写邮件' : '在新窗口打开'}
               >
                 {label}
               </a>
@@ -79,15 +90,28 @@ export function RichText({
           );
         }
         if (token.type === 'tag') {
-          return <span className="inline-tag" key={`tag-${index}`}>{token.text}</span>;
+          return (
+            <span className="inline-tag" key={`tag-${index}`}>
+              {highlighted(pretty(token.text), displayQuery, `tag-${index}`)}
+            </span>
+          );
         }
         if (token.type === 'strong') {
-          return <strong key={`strong-${index}`}>{highlighted(token.text, query, `strong-${index}`)}</strong>;
+          return (
+            <strong key={`strong-${index}`}>
+              {highlighted(pretty(token.text), displayQuery, `strong-${index}`)}
+            </strong>
+          );
         }
         if (token.type === 'code') {
           return <code className="inline-code" key={`code-${index}`}>{highlighted(token.text, query, `code-${index}`)}</code>;
         }
-        return <Fragment key={`text-${index}`}>{highlighted(token.text, query, `text-${index}`)}</Fragment>;
+        const visibleText = pretty(token.text);
+        return (
+          <Fragment key={`text-${index}`}>
+            {highlighted(visibleText, displayQuery, `text-${index}`)}
+          </Fragment>
+        );
       })}
     </>
   );

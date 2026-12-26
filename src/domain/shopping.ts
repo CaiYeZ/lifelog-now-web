@@ -62,15 +62,43 @@ export function normalizeQuantitySuffix(quantity: string): string {
   return `(${value})`;
 }
 
+/**
+ * The Lifelogs convention puts the amount right after the product/qty:
+ * `买@商品x2(¥18.80)`. Keep the user's decimal precision (9.9 and 9.90 are
+ * both valid in the original manuscript) and always write the ¥ sign.
+ */
+export function normalizePurchaseAmount(amount: string): { value: string } | { error: string } {
+  const compact = amount
+    .trim()
+    .replace(/^[¥￥]\s*/, '')
+    .replace(/\s*元$/, '')
+    .replace(/[\s,，]/g, '');
+  if (!compact) return { value: '' };
+  if (!/^\d+(?:\.\d{1,2})?$/.test(compact)) {
+    return { error: '金额请写成数字，例如 19.9 或 19.90（最多两位小数）。' };
+  }
+  const numeric = Number(compact);
+  if (!Number.isFinite(numeric) || numeric > 9_999_999.99) {
+    return { error: '金额过大，请检查后再填。' };
+  }
+  const [whole, fraction] = compact.split('.');
+  const normalizedWhole = whole.replace(/^0+(?=\d)/, '');
+  return { value: fraction === undefined ? normalizedWhole : `${normalizedWhole}.${fraction}` };
+}
+
 export function formatPurchaseLine(input: {
   platform: string;
   product: string;
   quantity?: string;
+  amount?: string;
 }): { line: string } | { error: string } {
   const platform = input.platform.replace(/[\s[\]{}()]/g, '').trim();
   const product = input.product.replace(/\s+/g, ' ').trim();
   if (!platform) return { error: '请先选择或填写购物平台。' };
   if (!product) return { error: '请填写买了什么。' };
+  const amount = normalizePurchaseAmount(input.amount ?? '');
+  if ('error' in amount) return amount;
   const suffix = normalizeQuantitySuffix(input.quantity ?? '');
-  return { line: `[${platform}] 买@${product}${suffix}` };
+  const amountSuffix = amount.value ? `(¥${amount.value})` : '';
+  return { line: `[${platform}] 买@${product}${suffix}${amountSuffix}` };
 }

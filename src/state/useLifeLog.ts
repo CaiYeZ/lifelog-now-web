@@ -16,7 +16,8 @@ import type {
   Entry,
   LegacyDocument,
   LocalSettings,
-  LogDraft
+  LogDraft,
+  SyncDeviceInfo
 } from '../domain/types';
 import { backgroundKindOf } from '../domain/types';
 import {
@@ -57,8 +58,29 @@ function defaultSettings(): LocalSettings {
     googleClientId: envId,
     driveFolderName: 'Lifelog 同步',
     lastSyncAt: null,
+    lastSyncDevices: null,
     lastBackupAt: null
   };
+}
+
+function parseStoredSyncDevices(value: unknown): SyncDeviceInfo[] | null {
+  if (!Array.isArray(value)) return null;
+  const devices = value.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== 'object') return [];
+    const raw = candidate as Record<string, unknown>;
+    if (typeof raw.deviceId !== 'string' || raw.deviceId.length === 0) return [];
+    return [{
+      deviceId: raw.deviceId.slice(0, 200),
+      deviceName: typeof raw.deviceName === 'string' && raw.deviceName.trim()
+        ? raw.deviceName.trim().slice(0, 80)
+        : null,
+      generatedAt: typeof raw.generatedAt === 'number' && Number.isFinite(raw.generatedAt)
+        ? raw.generatedAt
+        : 0,
+      isCurrent: raw.isCurrent === true
+    }];
+  });
+  return devices.length > 0 ? devices : null;
 }
 
 function readSettings(): LocalSettings {
@@ -79,7 +101,8 @@ function readSettings(): LocalSettings {
       lastBackupAt:
         typeof saved.lastBackupAt === 'number' && Number.isFinite(saved.lastBackupAt)
           ? saved.lastBackupAt
-          : null
+          : null,
+      lastSyncDevices: parseStoredSyncDevices(saved.lastSyncDevices)
     };
   } catch {
     return defaults;
@@ -621,6 +644,7 @@ export function useLifeLog() {
       let result: SyncResult;
       try {
         result = await synchronizeSnapshots(entriesRef.current, deviceIdRef.current, remote, {
+          deviceName: settingsRef.current.deviceName,
           localLegacyDocuments: legacyDocumentsRef.current,
           onMerged: async (merged, mergedLegacyDocuments) => {
             const combined = mergeCollections(merged, entriesRef.current);
@@ -658,7 +682,7 @@ export function useLifeLog() {
         throw new Error(message);
       }
       const stamp = Date.now();
-      updateSettings({ lastSyncAt: stamp });
+      updateSettings({ lastSyncAt: stamp, lastSyncDevices: result.devices });
       if (localVersionRef.current === startVersion) setDirtyFlag(false);
       setLastSyncSummary(
         `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`

@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent
+} from 'react';
 import {
   ArrowUpDown,
   Check,
@@ -20,6 +26,7 @@ import {
   orderDayEntries
 } from '../domain/timeline';
 import { compareRevision } from '../domain/revisionDiff';
+import { applyTyporaSmartDashes } from '../domain/typography';
 import { formatClock, formatDateTime, formatDayTitle, relativeDayLabel, shiftDateKey } from '../domain/time';
 import {
   BACKGROUND_KIND_LABEL,
@@ -34,6 +41,8 @@ import type { LifeLogApi } from '../state/useLifeLog';
 import { LegacyDocumentView } from './LegacyDocumentView';
 import { RichText } from './RichText';
 import type { ToastTone } from './Toast';
+
+const TIMELINE_PAGE_SIZE = 40;
 
 function ModeBadge({ mode }: { mode: LogMode }) {
   return (
@@ -91,12 +100,12 @@ function RevisionDiffView({
           ))}
           {diff.backgroundChanged && (
             <p className="revision-diff-field">
-              背景或等待：{diff.backgroundBefore || '未记录'} → {diff.backgroundAfter || '未记录'}
+              背景或等待：{applyTyporaSmartDashes(diff.backgroundBefore) || '未记录'} → {applyTyporaSmartDashes(diff.backgroundAfter) || '未记录'}
             </p>
           )}
           {diff.locationChanged && (
             <p className="revision-diff-field">
-              地点：{diff.locationBefore || '未记录'} → {diff.locationAfter || '未记录'}
+              地点：{applyTyporaSmartDashes(diff.locationBefore) || '未记录'} → {applyTyporaSmartDashes(diff.locationAfter) || '未记录'}
             </p>
           )}
         </div>
@@ -115,7 +124,8 @@ export function DayPanel({
   focusEntryId,
   highlightQuery = '',
   order = 'asc',
-  onOrderChange
+  onOrderChange,
+  stackedOverview = false
 }: {
   api: LifeLogApi;
   dayKey: string;
@@ -127,6 +137,8 @@ export function DayPanel({
   highlightQuery?: string;
   order?: 'asc' | 'desc';
   onOrderChange?: (next: 'asc' | 'desc') => void;
+  /** Capture's right column: compact rows with the selected entry expanded in place. */
+  stackedOverview?: boolean;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editItems, setEditItems] = useState('');
@@ -137,12 +149,18 @@ export function DayPanel({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [timelineLimit, setTimelineLimit] = useState(TIMELINE_PAGE_SIZE);
+  const [overviewSelectedId, setOverviewSelectedId] = useState<string | null>(null);
+  const previousEntryCountRef = useRef(0);
 
   useEffect(() => {
     setEditingId(null);
     setConfirmDeleteId(null);
     setHistoryOpenId(null);
     setEditError(null);
+    setTimelineLimit(TIMELINE_PAGE_SIZE);
+    previousEntryCountRef.current = 0;
+    setOverviewSelectedId(null);
   }, [dayKey]);
 
   const chronologicalDayEntries = useMemo(
@@ -162,6 +180,71 @@ export function DayPanel({
     [api.legacyDocuments, dayKey]
   );
   const canGoNext = dayKey < todayKey;
+  const visibleDayEntries = dayEntries.slice(0, timelineLimit);
+  const usesFullOverview = stackedOverview && compact;
+  const newestDayEntry = useMemo(() => {
+    let newest: Entry | null = null;
+    for (const entry of dayEntries) {
+      if (
+        !newest ||
+        entry.observedAt > newest.observedAt ||
+        (entry.observedAt === newest.observedAt && entry.createdAt > newest.createdAt)
+      ) {
+        newest = entry;
+      }
+    }
+    return newest;
+  }, [dayEntries]);
+  const overviewSelectedEntry = stackedOverview
+    ? dayEntries.find((entry) => entry.id === overviewSelectedId)
+      ?? (usesFullOverview ? newestDayEntry : dayEntries[0] ?? null)
+    : null;
+
+  useEffect(() => {
+    if (!stackedOverview) {
+      previousEntryCountRef.current = dayEntries.length;
+      return;
+    }
+    const previousCount = previousEntryCountRef.current;
+    const grew = dayEntries.length > previousCount;
+    previousEntryCountRef.current = dayEntries.length;
+    if (grew && (usesFullOverview || previousCount > 0)) {
+      setOverviewSelectedId(newestDayEntry?.id ?? null);
+      if (!usesFullOverview && newestDayEntry) {
+        const newestIndex = dayEntries.findIndex((entry) => entry.id === newestDayEntry.id);
+        if (newestIndex >= timelineLimit) {
+          setTimelineLimit(Math.ceil((newestIndex + 1) / TIMELINE_PAGE_SIZE) * TIMELINE_PAGE_SIZE);
+        }
+      }
+      return;
+    }
+    setOverviewSelectedId((current) =>
+      current && dayEntries.some((entry) => entry.id === current)
+        ? current
+        : (usesFullOverview ? newestDayEntry : dayEntries[0])?.id ?? null
+    );
+  }, [dayEntries, newestDayEntry, stackedOverview, timelineLimit, usesFullOverview]);
+
+  const lastFocusSelectionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!stackedOverview || !focusEntryId) {
+      lastFocusSelectionRef.current = null;
+      return;
+    }
+    if (lastFocusSelectionRef.current === focusEntryId) return;
+    if (dayEntries.some((entry) => entry.id === focusEntryId)) {
+      lastFocusSelectionRef.current = focusEntryId;
+      setOverviewSelectedId(focusEntryId);
+    }
+  }, [dayEntries, focusEntryId, stackedOverview]);
+
+  useEffect(() => {
+    if (!focusEntryId) return;
+    const targetIndex = dayEntries.findIndex((entry) => entry.id === focusEntryId);
+    if (targetIndex >= timelineLimit) {
+      setTimelineLimit(Math.ceil((targetIndex + 1) / TIMELINE_PAGE_SIZE) * TIMELINE_PAGE_SIZE);
+    }
+  }, [dayEntries, focusEntryId, timelineLimit]);
 
   useEffect(() => {
     if (!focusEntryId) return;
@@ -172,7 +255,7 @@ export function DayPanel({
       });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [dayEntries, dayKey, focusEntryId]);
+  }, [dayEntries, dayKey, focusEntryId, timelineLimit]);
 
   const beginEdit = (entry: Entry) => {
     setEditingId(entry.id);
@@ -249,6 +332,25 @@ export function DayPanel({
     }
   };
 
+  const entryPreview = (entry: Entry) => {
+    const excerpt = entry.items.length > 0
+      ? entry.items.join(' · ')
+      : entry.note.split(/\r?\n/).find((line) => line.trim())
+        ?? entry.background
+        ?? '';
+    return excerpt || '（空记录）';
+  };
+
+  const selectOverviewEntry = (id: string) => {
+    setOverviewSelectedId(id);
+    const focusSelectedCard = (attempt = 0) => window.requestAnimationFrame(() => {
+      const card = document.getElementById(`entry-${id}`);
+      if (card) card.focus({ preventScroll: true });
+      else if (attempt < 2) focusSelectedCard(attempt + 1);
+    });
+    focusSelectedCard();
+  };
+
   return (
     <section className={`day-panel ${compact ? 'day-panel-compact' : ''}`} aria-label={`${dayKey} 的记录`}>
       <header className="day-nav">
@@ -284,7 +386,7 @@ export function DayPanel({
 
       {onOrderChange && (
         <div className="timeline-order-row">
-          <span>落笔时间线</span>
+          <span>{stackedOverview ? `落笔时间线 · ${dayEntries.length} 条` : '落笔时间线'}</span>
           <button
             type="button"
             className="timeline-order-toggle"
@@ -320,18 +422,45 @@ export function DayPanel({
           <p>{dayKey === todayKey ? '日子还没有写完。回到「落笔」，记下第一件小事。' : '这一天没有留下记录。空白的日子，也可以只是被好好地过完。'}</p>
         </div>
       ) : dayEntries.length > 0 ? (
-          <ol className="timeline">
-          {dayEntries.map((entry) => {
+        <div className={stackedOverview ? 'timeline-overview' : undefined}>
+            <ol className={`timeline ${stackedOverview ? 'timeline-stack' : ''}`}>
+            {(usesFullOverview ? dayEntries : visibleDayEntries).map((entry) => {
             const isEditing = editingId === entry.id;
             const previousLocation = previousLocationById.get(entry.id) ?? null;
+            if (stackedOverview && overviewSelectedEntry?.id !== entry.id) {
+              const preview = entryPreview(entry);
+              return (
+                <li key={entry.id} className={`timeline-peek-item timeline-${entry.mode}`}>
+                  <button
+                    type="button"
+                    className="timeline-peek"
+                    title={preview}
+                    onClick={() => selectOverviewEntry(entry.id)}
+                  >
+                    <span className="timeline-peek-when">
+                      <time className="timeline-peek-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
+                      <ModeBadge mode={entry.mode} />
+                    </span>
+                    <span className="timeline-peek-preview">
+                      <span className="timeline-peek-text"><RichText text={preview} query={highlightQuery} /></span>
+                      {entry.items.length > 1 && (
+                        <span className="timeline-peek-more">+{entry.items.length - 1}</span>
+                      )}
+                    </span>
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            }
             return (
-              <li key={entry.id} className={`timeline-item timeline-${entry.mode}`}>
+              <li key={entry.id} className={`timeline-item timeline-${entry.mode} ${stackedOverview ? 'timeline-stack-open' : ''}`}>
                 <div className="timeline-rail" aria-hidden="true">
                   <span className="timeline-dot" />
                 </div>
                 <article
                   id={`entry-${entry.id}`}
                   className={`timeline-card ${focusEntryId === entry.id ? 'is-search-hit' : ''}`}
+                  tabIndex={stackedOverview || focusEntryId === entry.id ? -1 : undefined}
                 >
                   {isEditing ? (
                     <form className="edit-form" onSubmit={saveEdit}>
@@ -348,7 +477,9 @@ export function DayPanel({
                       <label className="edit-label" htmlFor={`edit-items-${entry.id}`}>事项（一行一件）</label>
                       <textarea
                         id={`edit-items-${entry.id}`}
+                        className="edit-items-input"
                         rows={Math.max(3, entry.items.length + 1)}
+                        wrap="off"
                         value={editItems}
                         onChange={(event) => setEditItems(event.target.value)}
                       />
@@ -391,7 +522,7 @@ export function DayPanel({
                         {entry.location && entry.location !== previousLocation && (
                           <span className="entry-location location-badge">
                             <MapPin size={13} aria-hidden="true" />
-                            <span className="location-badge-text">{entry.location}</span>
+                        <span className="location-badge-text">{applyTyporaSmartDashes(entry.location)}</span>
                           </span>
                         )}
                       </div>
@@ -472,7 +603,17 @@ export function DayPanel({
               </li>
             );
           })}
-          </ol>
+            </ol>
+          {!usesFullOverview && dayEntries.length > timelineLimit && (
+            <button
+              type="button"
+              className="soft-button timeline-more"
+              onClick={() => setTimelineLimit((count) => count + TIMELINE_PAGE_SIZE)}
+            >
+              显示更多（还有 {dayEntries.length - timelineLimit} 条）
+            </button>
+          )}
+        </div>
       ) : null}
     </section>
   );

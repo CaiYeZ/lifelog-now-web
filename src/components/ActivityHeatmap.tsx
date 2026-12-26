@@ -52,7 +52,7 @@ export function ActivityHeatmap({
         <div className="activity-title">
           <span className="activity-icon"><Footprints size={18} /></span>
           <div>
-            <span className="eyebrow">DAYS LEFT A TRACE</span>
+            <span className="eyebrow" aria-hidden="true">DAYS LEFT A TRACE</span>
             <h2 id="activity-heading">日子留下的密度</h2>
           </div>
         </div>

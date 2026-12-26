@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Headphones, Hourglass, Square } from 'lucide-react';
 import { formatClock } from '../domain/time';
+import { applyTyporaSmartDashes } from '../domain/typography';
 import { BACKGROUND_KIND_LABEL } from '../domain/types';
 import type { LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
@@ -54,7 +55,7 @@ export function BackgroundDock({
       <span className="background-dock-label">
         {active.kind === 'waiting' ? '正在等待中' : '背景播放中'}
       </span>
-      <strong title={active.label}>{active.label}</strong>
+      <strong title={active.label}>{applyTyporaSmartDashes(active.label)}</strong>
       <span className="background-dock-since">{formatClock(active.since, active.offsetMinutes)} 起 · 不计时</span>
       <button type="button" className="background-dock-stop" disabled={stopping} onClick={() => void stop()}>
         <Square size={11} fill="currentColor" /> {stopping ? '正在记下…' : '结束并记下'}

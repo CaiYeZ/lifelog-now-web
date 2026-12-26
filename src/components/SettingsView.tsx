@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
+  ChevronDown,
   Clock,
   Cloud,
   Copy,
@@ -74,6 +75,7 @@ export function SettingsView({
   const [boundary, setBoundary] = useState(settings.dayBoundaryHour);
   const [clientId, setClientId] = useState(settings.googleClientId);
   const [folderName, setFolderName] = useState(settings.driveFolderName);
+  const [driveConfigOpen, setDriveConfigOpen] = useState(() => !settings.googleClientId.trim());
   const [busy, setBusy] = useState<string | null>(null);
   const [folderPlan, setFolderPlan] = useState<MarkdownDirectoryPlan | null>(null);
   const [legacyPreview, setLegacyPreview] = useState<LegacyPreview | null>(null);
@@ -301,18 +303,48 @@ export function SettingsView({
     }
   };
 
+  const syncDevices = settings.lastSyncDevices?.length
+    ? settings.lastSyncDevices
+    : [{
+        deviceId: api.deviceId,
+        deviceName: settings.deviceName,
+        generatedAt: settings.lastSyncAt ?? 0,
+        isCurrent: true
+      }];
+
   return (
     <div className="single-view settings-view">
       <header className="view-heading">
         <div>
-          <span className="eyebrow">KEEP IT SAFE</span>
+          <span className="eyebrow" aria-hidden="true">KEEP IT SAFE</span>
           <h1>让它一直在你手里。</h1>
         </div>
         <p>记录先属于这台设备，再经由你自己的 Google Drive 和 GitHub 保存。没有第三方 Lifelog 服务器。</p>
       </header>
 
+      <nav className="settings-jump-nav" aria-label="设置分区">
+        {[
+          ['settings-preferences', '作息与称呼'],
+          ['settings-legacy', '历史原稿'],
+          ['settings-drive', '同步'],
+          ['settings-backup', '备份与恢复'],
+          ['settings-install', '安装']
+        ].map(([target, label]) => (
+          <button
+            key={target}
+            type="button"
+            onClick={() => document.getElementById(target)?.scrollIntoView({
+              behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+              block: 'start'
+            })}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
       <div className="settings-grid">
-        <section className="settings-card paper-card">
+        <section id="settings-preferences" className="settings-card paper-card">
           <div className="settings-card-head">
             <div className="settings-icon icon-terracotta"><Clock size={20} /></div>
             <div>
@@ -348,13 +380,16 @@ export function SettingsView({
             例如界线是 04:00，凌晨 01:42 的记录仍归前一天。旧记录保存着写下时的日期归属，不会因修改此处而被搬走。
           </p>
           <div className="settings-actions">
+            <span className="settings-save-state" role="status">
+              {preferenceDirty ? '有未保存的修改' : '偏好已保存'}
+            </span>
             <button type="button" className="primary-button compact-button" disabled={!preferenceDirty} onClick={savePreferences}>
               <Save size={16} /> 保存偏好
             </button>
           </div>
         </section>
 
-        <section className="settings-card paper-card settings-wide legacy-import-card">
+        <section id="settings-legacy" className="settings-card paper-card settings-wide legacy-import-card">
           <div className="settings-card-head">
             <div className="settings-icon icon-ochre"><BookOpen size={20} /></div>
             <div>
@@ -417,7 +452,7 @@ export function SettingsView({
           </p>
         </section>
 
-        <section className="settings-card paper-card settings-wide">
+        <section id="settings-drive" className="settings-card paper-card settings-wide">
           <div className="settings-card-head">
             <div className="settings-icon icon-blue"><Cloud size={20} /></div>
             <div>
@@ -429,7 +464,28 @@ export function SettingsView({
             </span>
           </div>
 
-          <div className="drive-grid">
+          <div className="drive-config-head">
+            <div>
+              <strong>连接配置</strong>
+              <span>{clientId.trim() ? '客户端 ID 已填写' : '第一次使用需要填写客户端 ID'}</span>
+            </div>
+            <button
+              type="button"
+              className="soft-button small"
+              aria-expanded={driveConfigOpen}
+              aria-controls="drive-config-fields"
+              onClick={() => setDriveConfigOpen((open) => !open)}
+            >
+              {driveConfigOpen ? '收起配置' : '展开配置'}
+              <ChevronDown
+                size={15}
+                aria-hidden="true"
+                style={{ transform: driveConfigOpen ? 'rotate(180deg)' : 'none', transition: 'transform 150ms ease' }}
+              />
+            </button>
+          </div>
+          {driveConfigOpen && (
+          <div className="drive-grid" id="drive-config-fields">
             <div className="settings-form-row full">
               <label htmlFor="client-id">Google OAuth 网页客户端 ID</label>
               <input
@@ -454,6 +510,7 @@ export function SettingsView({
               />
             </div>
           </div>
+          )}
 
           <div className="sync-status-line" aria-live="polite">
             <span>
@@ -461,9 +518,37 @@ export function SettingsView({
                 ? '当前离线：所有记录仍保存在本机，联网后再同步。'
                 : api.syncing
                   ? '正在与 Google Drive 交换本机快照…'
-                  : api.lastSyncSummary ?? (settings.lastSyncAt ? `上次同步：${formatDateTime(settings.lastSyncAt)}` : '连接后，记录会自动上传到只属于这个应用的 Drive 文件夹。')}
+                  : api.lastSyncSummary ?? (settings.lastSyncAt ? '上次同步已完成，记录已与云端快照合并。' : '连接后，记录会自动上传到只属于这个应用的 Drive 文件夹。')}
             </span>
             {api.dirty && api.connected && <strong>有新的本机记录等待同步</strong>}
+          </div>
+          <div className="sync-meta" aria-label="上次同步时间与同步设备">
+            <div className="sync-meta-item">
+              <span className="sync-meta-label"><Clock size={13} aria-hidden="true" /> 上次同步</span>
+              <strong className={`sync-meta-value ${settings.lastSyncAt ? '' : 'is-empty'}`}>
+                {settings.lastSyncAt ? formatDateTime(settings.lastSyncAt) : '尚未同步'}
+              </strong>
+            </div>
+            <div className="sync-meta-item">
+              <span className="sync-meta-label"><Cloud size={13} aria-hidden="true" /> 同步设备</span>
+              <span className="sync-device-list">
+                {syncDevices.map((device) => {
+                  const displayName = device.isCurrent
+                    ? settings.deviceName.trim() || '未命名设备'
+                    : device.deviceName?.trim() || `设备 ${device.deviceId.slice(0, 6)}`;
+                  return (
+                    <span
+                      className={`sync-device-chip ${device.isCurrent ? 'is-current' : ''}`}
+                      key={device.deviceId}
+                      title={device.deviceId}
+                    >
+                      {displayName}
+                      {device.isCurrent && <span className="sync-device-tag">本机</span>}
+                    </span>
+                  );
+                })}
+              </span>
+            </div>
           </div>
           {api.syncError && (
             <p className="inline-alert error" role="alert"><AlertCircle size={16} /> {api.syncError}</p>
@@ -500,7 +585,7 @@ export function SettingsView({
           </details>
         </section>
 
-        <section className="settings-card paper-card settings-wide">
+        <section id="settings-backup" className="settings-card paper-card settings-wide">
           <div className="settings-card-head">
             <div className="settings-icon icon-moss"><Shield size={20} /></div>
             <div>
@@ -613,7 +698,7 @@ export function SettingsView({
           </p>
         </section>
 
-        <section className="settings-card paper-card settings-wide install-card">
+        <section id="settings-install" className="settings-card paper-card settings-wide install-card">
           <div className="settings-card-head">
             <div className="settings-icon icon-ochre"><Smartphone size={20} /></div>
             <div>

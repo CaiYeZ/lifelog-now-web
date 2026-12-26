@@ -8,11 +8,13 @@ import { RichText } from './RichText';
 function Lines({
   lines,
   query = '',
-  localLinkBase
+  localLinkBase,
+  smartDashes = true
 }: {
   lines: string[];
   query?: string;
   localLinkBase?: string;
+  smartDashes?: boolean;
 }) {
   return (
     <>
@@ -22,6 +24,7 @@ function Lines({
           line={line}
           query={query}
           localLinkBase={localLinkBase}
+          smartDashes={smartDashes}
           last={index === lines.length - 1}
         />
       ))}
@@ -33,16 +36,18 @@ function TemplateLine({
   line,
   query,
   localLinkBase,
+  smartDashes = true,
   last
 }: {
   line: string;
   query: string;
   localLinkBase?: string;
+  smartDashes?: boolean;
   last: boolean;
 }) {
   return (
     <>
-      <RichText text={line} query={query} localLinkBase={localLinkBase} />
+      <RichText text={line} query={query} localLinkBase={localLinkBase} smartDashes={smartDashes} />
       {last ? null : <br />}
     </>
   );
@@ -98,7 +103,7 @@ function LegacyBlocks({
         if (block.type === 'code') {
           return (
             <pre className="legacy-code" key={`code-${index}`}>
-              <Lines lines={block.lines} query={query} localLinkBase={localLinkBase} />
+              <Lines lines={block.lines} query={query} localLinkBase={localLinkBase} smartDashes={false} />
             </pre>
           );
         }

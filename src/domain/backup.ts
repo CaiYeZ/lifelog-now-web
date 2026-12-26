@@ -195,11 +195,15 @@ export function parseSyncSnapshot(value: unknown): SyncSnapshot {
     throw new InvalidBackupError('不是有效的同步快照');
   }
   const deviceId = requiredString(value, 'deviceId', 200);
+  const deviceName = typeof value.deviceName === 'string'
+    ? value.deviceName.trim().slice(0, 80)
+    : '';
   if (!Array.isArray(value.entries)) throw new InvalidBackupError('同步快照缺少 entries');
   return {
     app: 'lifelog-now-sync',
     schema: 1,
     deviceId,
+    deviceName: deviceName || null,
     generatedAt:
       typeof value.generatedAt === 'number' && Number.isFinite(value.generatedAt)
         ? value.generatedAt
@@ -229,12 +233,14 @@ export function makeSyncSnapshot(
   entries: Entry[],
   deviceId: string,
   now = Date.now(),
-  legacyDocuments: LegacyDocument[] = []
+  legacyDocuments: LegacyDocument[] = [],
+  deviceName: string | null = null
 ): SyncSnapshot {
   return {
     app: 'lifelog-now-sync',
     schema: 1,
     deviceId,
+    deviceName: deviceName?.trim().slice(0, 80) || null,
     generatedAt: now,
     entries: structuredClone(entries),
     legacyDocuments: structuredClone(legacyDocuments)

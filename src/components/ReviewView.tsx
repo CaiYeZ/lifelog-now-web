@@ -6,6 +6,7 @@ import {
   MapPin,
   Search,
   Shuffle,
+  SlidersHorizontal,
   X
 } from 'lucide-react';
 import { buildActivityMap, firstRecordedDay } from '../domain/activity';
@@ -16,6 +17,7 @@ import {
   legacySearchSnippet
 } from '../domain/legacy';
 import { legacyLocations, locationUsage } from '../domain/locations';
+import { applyTyporaSmartDashes } from '../domain/typography';
 import {
   formatClock,
   formatDayTitle,
@@ -57,7 +59,7 @@ function entryMatches(entry: Entry, needle: string): boolean {
   ]
     .join('\n')
     .toLowerCase();
-  return haystack.includes(needle);
+  return applyTyporaSmartDashes(haystack).includes(applyTyporaSmartDashes(needle));
 }
 
 function dayCard(
@@ -194,6 +196,8 @@ export function ReviewView({
   const [openMonth, setOpenMonth] = useState<string | null>(null);
   const [closedYears, setClosedYears] = useState<Set<string>>(() => new Set());
   const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE_SIZE);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterDialogRef = useRef<HTMLDialogElement>(null);
 
   const yearOptions = useMemo(
     () => [...new Set(allDays.map((day) => day.slice(0, 4)))].sort().reverse(),
@@ -232,6 +236,10 @@ export function ReviewView({
     setModeFilter('all');
     setLocationFilter('all');
   };
+  const activeFilterCount =
+    (yearFilter !== 'all' ? 1 : 0) +
+    (locationFilter !== 'all' ? 1 : 0) +
+    (modeFilter !== 'all' ? 1 : 0);
 
   const dayMap = useMemo(() => {
     const map = new Map<string, Entry[]>();
@@ -257,8 +265,9 @@ export function ReviewView({
       | { kind: 'legacy'; id: string; dayKey: string; document: LegacyDocument }
       | { kind: 'entry'; id: string; dayKey: string; entry: Entry }
     )[] = [];
+    const displayNeedle = applyTyporaSmartDashes(needle);
     for (const document of visibleLegacy) {
-      if (!document.content.toLowerCase().includes(needle)) continue;
+      if (!applyTyporaSmartDashes(document.content.toLowerCase()).includes(displayNeedle)) continue;
       matches.push({ kind: 'legacy', id: document.id, dayKey: document.dayKey, document });
     }
     for (const entry of [...visibleEntries].reverse()) {
@@ -279,6 +288,13 @@ export function ReviewView({
   useEffect(() => {
     setSearchLimit(SEARCH_PAGE_SIZE);
   }, [locationFilter, modeFilter, needle, yearFilter]);
+
+  useEffect(() => {
+    const dialog = filterDialogRef.current;
+    if (!dialog) return;
+    if (filtersOpen && !dialog.open) dialog.showModal();
+    if (!filtersOpen && dialog.open) dialog.close();
+  }, [filtersOpen]);
 
   const chooseMonth = (key: string) => {
     if (openMonth === key) {
@@ -344,7 +360,7 @@ export function ReviewView({
     <div className="single-view review-view">
       <header className="view-heading review-heading">
         <div>
-          <span className="eyebrow">READ IT AGAIN</span>
+          <span className="eyebrow" aria-hidden="true">READ IT AGAIN</span>
           <h1>重读，是另一半。</h1>
         </div>
         <p>写下来是为了留下。再翻开，才会发现那些日子怎样慢慢成了现在的你。</p>
@@ -353,7 +369,7 @@ export function ReviewView({
       <section className="review-hero paper-card">
         <div className="review-hero-mark" aria-hidden="true"><BookOpen size={24} /></div>
         <div>
-          <span className="eyebrow">你的本子</span>
+          <span className="eyebrow" aria-hidden="true">你的本子</span>
           <h2>{allDays.length ? `已经写下了 ${allDays.length} 天的生活。` : '第一页，还在等你。'}</h2>
           <p>
             {allDays.length
@@ -382,6 +398,20 @@ export function ReviewView({
               <Shuffle size={16} /> 随手翻一页
             </button>
           )}
+          {allDays.length > 0 && (
+            <button
+              type="button"
+              className="review-filter-mobile"
+              aria-haspopup="dialog"
+              aria-controls="review-filter-sheet"
+              onClick={() => setFiltersOpen(true)}
+            >
+              <SlidersHorizontal size={16} aria-hidden="true" /> 筛选
+              {activeFilterCount > 0 && (
+                <span className="review-filter-count">{activeFilterCount}</span>
+              )}
+            </button>
+          )}
           {yearOptions.length > 1 && (
             <label className="review-filter">
               <span className="sr-only">按年份筛选</span>
@@ -397,7 +427,7 @@ export function ReviewView({
               <span className="sr-only">按地点筛选</span>
               <select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}>
                 <option value="all">全部地点</option>
-                {locationOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+                {locationOptions.map((name) => <option key={name} value={name}>{applyTyporaSmartDashes(name)}</option>)}
               </select>
             </label>
           )}
@@ -417,6 +447,25 @@ export function ReviewView({
             </button>
           )}
         </div>
+        {filtersActive && (
+          <div className="review-active-filters" aria-label="已选筛选条件">
+            {yearFilter !== 'all' && (
+              <button type="button" className="review-active-filter" onClick={() => setYearFilter('all')}>
+                {yearFilter} 年 <X size={13} aria-hidden="true" />
+              </button>
+            )}
+            {locationFilter !== 'all' && (
+              <button type="button" className="review-active-filter" onClick={() => setLocationFilter('all')}>
+                {applyTyporaSmartDashes(locationFilter)} <X size={13} aria-hidden="true" />
+              </button>
+            )}
+            {modeFilter !== 'all' && (
+              <button type="button" className="review-active-filter" onClick={() => setModeFilter('all')}>
+                {modeFilter === 'legacy' ? '历史原稿' : MODE_LABEL[modeFilter]} <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {allDays.length > 0 && (
@@ -455,7 +504,11 @@ export function ReviewView({
                           {formatShortDate(result.dayKey)} · 历史原稿
                         </span>
                         <span className="search-result-text">
-                          <RichText text={legacySearchSnippet(result.document.content, query)} query={query} links={false} />
+                          <RichText
+                            text={legacySearchSnippet(applyTyporaSmartDashes(result.document.content), applyTyporaSmartDashes(query))}
+                            query={query}
+                            links={false}
+                          />
                         </span>
                         <ArrowUpRight size={17} />
                       </button>
@@ -578,6 +631,82 @@ export function ReviewView({
           )}
         </div>
       )}
+
+      <dialog
+        ref={filterDialogRef}
+        id="review-filter-sheet"
+        className="filter-sheet"
+        aria-labelledby="review-filter-title"
+        onClose={() => setFiltersOpen(false)}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setFiltersOpen(false);
+        }}
+      >
+        <div className="filter-sheet-inner">
+          <header className="filter-sheet-head">
+            <div>
+              <span className="eyebrow" aria-hidden="true">NARROW IT DOWN</span>
+              <h2 id="review-filter-title">筛选记录</h2>
+            </div>
+            <button
+              type="button"
+              className="icon-button-quiet"
+              onClick={() => setFiltersOpen(false)}
+              aria-label="关闭筛选"
+            >
+              <X size={18} />
+            </button>
+          </header>
+          <p className="filter-sheet-hint">按年份、地点或记录类型缩小范围。搜索词不会受影响。</p>
+          {yearOptions.length > 1 && (
+            <label className="filter-sheet-field">
+              <span>年份</span>
+              <select value={yearFilter} onChange={(event) => setYearFilter(event.target.value)}>
+                <option value="all">全部年份</option>
+                {yearOptions.map((year) => <option key={year} value={year}>{year} 年</option>)}
+              </select>
+            </label>
+          )}
+          {locationOptions.length > 0 && (
+            <label className="filter-sheet-field">
+              <span>地点</span>
+              <select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}>
+                <option value="all">全部地点</option>
+                {locationOptions.map((name) => (
+                  <option key={name} value={name}>{applyTyporaSmartDashes(name)}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {allDays.length > 0 && (
+            <label className="filter-sheet-field">
+              <span>记录类型</span>
+              <select value={modeFilter} onChange={(event) => setModeFilter(event.target.value as ModeFilter)}>
+                <option value="all">全部类型</option>
+                {LOG_MODES.map((mode) => <option key={mode} value={mode}>{MODE_LABEL[mode]}</option>)}
+                {api.legacyDocuments.length > 0 && <option value="legacy">历史原稿</option>}
+              </select>
+            </label>
+          )}
+          <div className="filter-sheet-actions">
+            <button
+              type="button"
+              className="text-button"
+              disabled={!filtersActive}
+              onClick={clearFilters}
+            >
+              清除筛选
+            </button>
+            <button
+              type="button"
+              className="primary-button compact-button"
+              onClick={() => setFiltersOpen(false)}
+            >
+              查看 {days.length} 天
+            </button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

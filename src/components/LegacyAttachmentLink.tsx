@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { resolveLegacyAttachment } from '../services/legacyAttachments';
 
@@ -34,9 +34,57 @@ export function LegacyAttachmentLink({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<AttachmentPreview | null>(null);
+  const openerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => () => {
     if (preview?.url) URL.revokeObjectURL(preview.url);
+  }, [preview]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const opener = openerRef.current;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+    const keepFocusInside = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setPreview(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = [...dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])'
+      )].filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', keepFocusInside);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', keepFocusInside);
+      document.body.style.overflow = previousOverflow;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
   }, [preview]);
 
   const open = async () => {
@@ -63,6 +111,7 @@ export function LegacyAttachmentLink({
   return (
     <>
       <button
+        ref={openerRef}
         type="button"
         className="inline-link is-local inline-attachment"
         onClick={() => void open()}
@@ -82,15 +131,17 @@ export function LegacyAttachmentLink({
       {preview && (
         <div className="attachment-overlay" role="presentation" onClick={() => setPreview(null)}>
           <div
+            ref={dialogRef}
             className="attachment-dialog"
             role="dialog"
             aria-modal="true"
             aria-label={`附件预览：${preview.name}`}
+            tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           >
             <header>
               <strong>{preview.name}</strong>
-              <button type="button" onClick={() => setPreview(null)} aria-label="关闭附件预览">
+              <button ref={closeButtonRef} type="button" onClick={() => setPreview(null)} aria-label="关闭附件预览">
                 <X size={18} />
               </button>
             </header>

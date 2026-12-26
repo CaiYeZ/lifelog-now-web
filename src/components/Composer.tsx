@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent
+} from 'react';
 import {
   ArrowRight,
   BookmarkPlus,
+  CalendarDays,
   Check,
   ExternalLink,
   Headphones,
@@ -12,6 +21,7 @@ import {
   Plus,
   ShoppingBasket,
   Square,
+  Trash2,
   X
 } from 'lucide-react';
 import {
@@ -27,8 +37,7 @@ import { formatMarkdownLink, normalizeLinkInput } from '../domain/inline';
 import {
   addQuickItem,
   parseStoredQuickItems,
-  QUICK_ITEMS_KEY,
-  removeQuickItem
+  QUICK_ITEMS_KEY
 } from '../domain/quickItems';
 import { PREFERENCES_CHANGED_EVENT, PREFERENCE_KEYS } from '../domain/preferences';
 import {
@@ -36,6 +45,13 @@ import {
   shoppingPlatformStats
 } from '../domain/shopping';
 import { recentLocations } from '../domain/locations';
+import { applyTyporaSmartDashes } from '../domain/typography';
+import {
+  AUTO_PAIR_OPEN,
+  autoPairAfterChange,
+  autoPairOnKeyDown,
+  insertLineAtSelection
+} from '../domain/editing';
 import { currentDayKey, dayKeyAt, formatClock, formatDayTitle } from '../domain/time';
 import {
   BACKGROUND_KINDS,
@@ -145,6 +161,7 @@ export function Composer({
   const [shoppingOpen, setShoppingOpen] = useState(false);
   const [shoppingProduct, setShoppingProduct] = useState('');
   const [shoppingQuantity, setShoppingQuantity] = useState('');
+  const [shoppingAmount, setShoppingAmount] = useState('');
   const [shoppingError, setShoppingError] = useState<string | null>(null);
   const [shoppingPlatform, setShoppingPlatform] = useState(
     () => localStorage.getItem(LAST_PLATFORM_KEY) ?? '淘宝'
@@ -155,17 +172,132 @@ export function Composer({
     parseStoredQuickItems(localStorage.getItem(QUICK_ITEMS_KEY))
   );
   const [managingQuick, setManagingQuick] = useState(false);
+  const [quickDeleteMode, setQuickDeleteMode] = useState(false);
+  const [quickDeleteSelection, setQuickDeleteSelection] = useState<Set<string>>(() => new Set());
+  const [quickDeleteConfirm, setQuickDeleteConfirm] = useState(false);
   const [newQuickItem, setNewQuickItem] = useState('');
   const [quickError, setQuickError] = useState('');
   const [commonLinks, setCommonLinks] = useState<CommonLink[]>(() =>
     parseStoredCommonLinks(localStorage.getItem(COMMON_LINKS_KEY))
   );
   const [editingCommonLinkId, setEditingCommonLinkId] = useState<string | null>(null);
+  const quickPanelRef = useRef<HTMLDivElement>(null);
+  const quickPaletteRef = useRef<HTMLDivElement>(null);
+  const quickToggleRef = useRef<HTMLButtonElement>(null);
 
   const active = api.activeBackground;
   const offset = now.getTimezoneOffset();
   const logicalDay = dayKeyAt(now.getTime(), offset, api.settings.dayBoundaryHour);
   const isLateForCalendar = logicalDay !== currentDayKey(now, 0);
+  const composingRef = useRef(false);
+
+  type AutoPairField = 'items' | 'note' | 'background' | 'location';
+  const autoPairFieldValue = (field: AutoPairField) => {
+    if (field === 'items') return itemsText;
+    if (field === 'note') return note;
+    if (field === 'background') return background;
+    return location;
+  };
+  const setAutoPairFieldValue = (field: AutoPairField, value: string) => {
+    if (field === 'items') {
+      setItemsText(value);
+      if (formError) setFormError(null);
+    } else if (field === 'note') setNote(value);
+    else if (field === 'background') setBackground(value);
+    else setLocation(value);
+  };
+  const restoreInputSelection = (
+    input: HTMLInputElement | HTMLTextAreaElement,
+    start: number,
+    end: number
+  ) => {
+    window.requestAnimationFrame(() => {
+      if (!input.isConnected) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(start, end);
+    });
+  };
+  const handleAutoPairKeyDown = (
+    event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    field: AutoPairField
+  ): boolean => {
+    if (event.nativeEvent.isComposing) return false;
+    const value = autoPairFieldValue(field);
+    const input = event.currentTarget;
+    const result = autoPairOnKeyDown(
+      value,
+      input.selectionStart ?? value.length,
+      input.selectionEnd ?? value.length,
+      event.key
+    );
+    if (!result) return false;
+    event.preventDefault();
+    if (result.value !== value) setAutoPairFieldValue(field, result.value);
+    restoreInputSelection(input, result.start, result.end);
+    return true;
+  };
+  const handleAutoPairChange = (
+    field: AutoPairField,
+    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => {
+    const previous = autoPairFieldValue(field);
+    const next = event.currentTarget.value;
+    const paired = composingRef.current
+      ? null
+      : autoPairAfterChange(previous, next, event.currentTarget.selectionStart ?? next.length);
+    setAutoPairFieldValue(field, paired ? paired.value : next);
+    if (paired) restoreInputSelection(event.currentTarget, paired.start, paired.end);
+  };
+  const finishCompositionPair = (
+    field: AutoPairField,
+    input: HTMLInputElement | HTMLTextAreaElement,
+    committed: string
+  ) => {
+    composingRef.current = false;
+    if (committed.length !== 1) return;
+    const close = AUTO_PAIR_OPEN[committed];
+    if (!close) return;
+    window.setTimeout(() => {
+      if (!input.isConnected) return;
+      const value = input.value;
+      const caret = input.selectionStart ?? value.length;
+      if (caret < 1 || value[caret - 1] !== committed || value[caret] === close) return;
+      if (
+        (committed === '"' || committed === "'") &&
+        /[A-Za-z0-9_]/.test(value[caret - 2] ?? '')
+      ) return;
+      setAutoPairFieldValue(field, `${value.slice(0, caret)}${close}${value.slice(caret)}`);
+      restoreInputSelection(input, caret, caret);
+    }, 0);
+  };
+
+  const resetQuickDelete = () => {
+    setQuickDeleteMode(false);
+    setQuickDeleteSelection(new Set());
+    setQuickDeleteConfirm(false);
+  };
+
+  const focusFirstQuickOption = () => {
+    window.requestAnimationFrame(() => {
+      quickPaletteRef.current
+        ?.querySelector<HTMLElement>('.quick-chip, #quick-item-input')
+        ?.focus({ preventScroll: true });
+    });
+  };
+
+  const exitQuickDeleteMode = () => {
+    resetQuickDelete();
+    focusFirstQuickOption();
+  };
+
+  const closeQuickPalette = (restoreFocus = false) => {
+    setManagingQuick(false);
+    setQuickError('');
+    resetQuickDelete();
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => quickToggleRef.current?.focus({ preventScroll: true }));
+    }
+  };
 
   // Keep unfinished typing on this device. A refresh or switching tabs must never
   // silently throw away the details the user came to record.
@@ -210,6 +342,15 @@ export function Composer({
     () => shoppingPlatformStats(api.entries, customPlatforms),
     [api.entries, customPlatforms]
   );
+  const shoppingPreview = useMemo(() => {
+    const result = formatPurchaseLine({
+      platform: shoppingPlatform,
+      product: shoppingProduct.trim() || '商品',
+      quantity: shoppingQuantity,
+      amount: shoppingAmount
+    });
+    return 'line' in result ? result.line : null;
+  }, [shoppingAmount, shoppingPlatform, shoppingProduct, shoppingQuantity]);
   const locationSuggestions = useMemo(
     () => recentLocations(api.entries, location, 6),
     [api.entries, location]
@@ -228,6 +369,67 @@ export function Composer({
     window.addEventListener(PREFERENCES_CHANGED_EVENT, refreshPreferences);
     return () => window.removeEventListener(PREFERENCES_CHANGED_EVENT, refreshPreferences);
   }, []);
+
+  useEffect(() => {
+    if (!managingQuick) return;
+    const frame = window.requestAnimationFrame(() => {
+      const panel = quickPaletteRef.current;
+      if (!panel) return;
+      const firstTarget = panel.querySelector<HTMLElement>('.quick-chip, #quick-item-input');
+      firstTarget?.focus({ preventScroll: true });
+      panel.scrollIntoView({
+        block: 'nearest',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [managingQuick]);
+
+  useEffect(() => {
+    if (!shoppingOpen && !linkHelper) return;
+    const closeHelperOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (shoppingOpen) {
+        setShoppingOpen(false);
+        window.requestAnimationFrame(() => itemsInputRef.current?.focus({ preventScroll: true }));
+      } else if (linkHelper) {
+        const field = linkHelper.field;
+        setLinkHelper(null);
+        setEditingCommonLinkId(null);
+        window.requestAnimationFrame(() => {
+          (field === 'items' ? itemsInputRef.current : noteInputRef.current)?.focus({ preventScroll: true });
+        });
+      }
+    };
+    document.addEventListener('keydown', closeHelperOnEscape);
+    return () => document.removeEventListener('keydown', closeHelperOnEscape);
+  }, [linkHelper, shoppingOpen]);
+
+  useEffect(() => {
+    if (!managingQuick) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        !quickPanelRef.current?.contains(target) &&
+        !quickPaletteRef.current?.contains(target)
+      ) closeQuickPalette(false);
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (quickDeleteMode) {
+        event.preventDefault();
+        exitQuickDeleteMode();
+      } else {
+        closeQuickPalette(true);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [managingQuick, quickDeleteMode]);
 
   const chooseBackgroundKind = (kind: BackgroundKind) => {
     setBackgroundKind(kind);
@@ -250,11 +452,25 @@ export function Composer({
 
   const toggleQuickItem = (item: string) => {
     setFormError(null);
-    setItemsText((previous) => {
-      const existing = parseItems(previous);
-      if (existing.includes(item)) return existing.filter((value) => value !== item).join('\n');
-      return [...existing, item].join('\n');
-    });
+    const input = itemsInputRef.current;
+    const existing = parseItems(itemsText);
+    if (existing.includes(item)) {
+      const next = existing.filter((value) => value !== item).join('\n');
+      setItemsText(next);
+      if (input) {
+        const caret = Math.min(input.selectionStart ?? next.length, next.length);
+        restoreInputSelection(input, caret, caret);
+      }
+      return;
+    }
+    const inserted = insertLineAtSelection(
+      itemsText,
+      input?.selectionStart ?? itemsText.length,
+      input?.selectionEnd ?? itemsText.length,
+      item
+    );
+    setItemsText(inserted.value);
+    if (input) restoreInputSelection(input, inserted.caret, inserted.caret);
   };
 
   const saveQuickItems = (next: string[]) => {
@@ -277,11 +493,18 @@ export function Composer({
     setNewQuickItem('');
   };
 
-  const deleteQuickItem = (item: string) => {
-    saveQuickItems(removeQuickItem(quickItems, item));
+  const confirmDeleteQuickItems = () => {
+    if (quickDeleteSelection.size === 0) return;
+    const next = quickItems.filter((item) => !quickDeleteSelection.has(item));
+    setQuickError('');
+    saveQuickItems(next);
+    resetQuickDelete();
+    focusFirstQuickOption();
   };
 
   const openLinkHelper = (field: 'items' | 'note') => {
+    setManagingQuick(false);
+    setShoppingOpen(false);
     const input = field === 'items' ? itemsInputRef.current : noteInputRef.current;
     const value = field === 'items' ? itemsText : note;
     const start = input?.selectionStart ?? value.length;
@@ -313,17 +536,19 @@ export function Composer({
   const insertMarkupIntoHelperField = (markup: string) => {
     if (!linkHelper) return;
     const current = linkHelper.field === 'items' ? itemsText : note;
-    const next = `${current.slice(0, linkHelper.start)}${markup}${current.slice(linkHelper.end)}`;
+    const input = linkHelper.field === 'items' ? itemsInputRef.current : noteInputRef.current;
+    // Read the live selection at insert time: the user may have moved the
+    // caret in the log while the helper was open. It is still the latest
+    // caret even though focus briefly moved to the helper inputs.
+    const start = Math.min(input?.selectionStart ?? linkHelper.start, current.length);
+    const end = Math.min(Math.max(start, input?.selectionEnd ?? linkHelper.end), current.length);
+    const next = `${current.slice(0, start)}${markup}${current.slice(end)}`;
     if (linkHelper.field === 'items') setItemsText(next);
     else setNote(next);
-    const caret = linkHelper.start + markup.length;
+    const caret = start + markup.length;
     closeLinkHelper();
     if (formError) setFormError(null);
-    window.requestAnimationFrame(() => {
-      const input = linkHelper.field === 'items' ? itemsInputRef.current : noteInputRef.current;
-      input?.focus({ preventScroll: true });
-      input?.setSelectionRange(caret, caret);
-    });
+    if (input) restoreInputSelection(input, caret, caret);
   };
 
   const insertLink = () => {
@@ -431,19 +656,28 @@ export function Composer({
     const result = formatPurchaseLine({
       platform: shoppingPlatform,
       product: shoppingProduct,
-      quantity: shoppingQuantity
+      quantity: shoppingQuantity,
+      amount: shoppingAmount
     });
     if ('error' in result) {
       setShoppingError(result.error);
       return;
     }
-    setItemsText((previous) => `${previous.trimEnd()}${previous.trim() ? '\n' : ''}${result.line}`);
+    const input = itemsInputRef.current;
+    const inserted = insertLineAtSelection(
+      itemsText,
+      input?.selectionStart ?? itemsText.length,
+      input?.selectionEnd ?? itemsText.length,
+      result.line
+    );
+    setItemsText(inserted.value);
     setShoppingProduct('');
     setShoppingQuantity('');
+    setShoppingAmount('');
     setShoppingError(null);
     setShoppingOpen(false);
     setFormError(null);
-    window.requestAnimationFrame(() => itemsInputRef.current?.focus({ preventScroll: true }));
+    if (input) restoreInputSelection(input, inserted.caret, inserted.caret);
   };
 
   const submit = async (event?: FormEvent) => {
@@ -588,6 +822,8 @@ export function Composer({
               onChange={(event) => setLinkHelper({ ...linkHelper, label: event.target.value, error: '', notice: '' })}
               placeholder="比如：商品页面"
               autoComplete="off"
+              aria-invalid={Boolean(linkHelper.error)}
+              aria-describedby={linkHelper.error ? 'link-helper-error' : undefined}
               autoFocus={!linkHelper.label}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
@@ -605,6 +841,8 @@ export function Composer({
               onChange={(event) => setLinkHelper({ ...linkHelper, url: event.target.value, error: '', notice: '' })}
               placeholder="https://…"
               autoComplete="off"
+              aria-invalid={Boolean(linkHelper.error)}
+              aria-describedby={linkHelper.error ? 'link-helper-error' : undefined}
               spellCheck={false}
               autoFocus={Boolean(linkHelper.label)}
               onKeyDown={(event) => {
@@ -628,7 +866,7 @@ export function Composer({
             </button>
           </div>
         </div>
-        {linkHelper.error && <p className="link-helper-error" role="alert">{linkHelper.error}</p>}
+        {linkHelper.error && <p id="link-helper-error" className="link-helper-error" role="alert">{linkHelper.error}</p>}
         {linkHelper.notice && <p className="link-helper-notice" role="status">{linkHelper.notice}</p>}
       </div>
     );
@@ -638,7 +876,7 @@ export function Composer({
     <section className="composer-column" aria-label="落笔">
       <header className="view-heading capture-heading">
         <div>
-          <span className="eyebrow">NOW, WRITE IT DOWN</span>
+          <span className="eyebrow" aria-hidden="true">NOW, WRITE IT DOWN</span>
           <h1>此刻，写下来。</h1>
         </div>
         <p>不用组织过去，也不用猜开始。现在几点，就记几点。</p>
@@ -655,7 +893,10 @@ export function Composer({
             </div>
           </div>
           <div className="day-stamp">
-            <span>{formatDayTitle(logicalDay)}</span>
+            <span className="day-stamp-date">
+              <CalendarDays size={13} aria-hidden="true" />
+              <time dateTime={logicalDay}>{formatDayTitle(logicalDay)}</time>
+            </span>
             {isLateForCalendar && <small>夜深了，这一笔仍记在刚才那一天</small>}
           </div>
         </div>
@@ -677,9 +918,9 @@ export function Composer({
         </div>
 
         <form onSubmit={submit} onKeyDown={hotkeySubmit} noValidate>
-          <div className="field-label">
+          <div className="field-label field-label-wrap" ref={quickPanelRef}>
             <label htmlFor="items-input">
-              {mode === 'cutoff' ? '已经发生的事' : mode === 'now' ? '正在做的事' : '接下来开始的事'}
+              {mode === 'cutoff' ? '已经发生的事' : mode === 'now' ? '正在做的事' : '即将开始的事'}
             </label>
             <span className="field-label-tools">
               <small>一行一件，像在纸上写列表一样</small>
@@ -688,107 +929,62 @@ export function Composer({
                 className={`shopping-toggle ${shoppingOpen ? 'is-open' : ''}`}
                 aria-expanded={shoppingOpen}
                 onClick={() => {
-                  setShoppingOpen(!shoppingOpen);
+                  const opening = !shoppingOpen;
+                  setShoppingOpen(opening);
                   setShoppingError(null);
+                  if (opening) {
+                    setManagingQuick(false);
+                    closeLinkHelper();
+                  }
                 }}
               >
                 <ShoppingBasket size={14} /> 买一笔
+              </button>
+              <button
+                type="button"
+                ref={quickToggleRef}
+                className={`inline-tool-button quick-toggle ${managingQuick ? 'is-open' : ''}`}
+                aria-expanded={managingQuick}
+                aria-controls="quick-palette"
+                onClick={() => {
+                  const opening = !managingQuick;
+                  if (opening) {
+                    setShoppingOpen(false);
+                    closeLinkHelper();
+                  }
+                  resetQuickDelete();
+                  setManagingQuick(opening);
+                  setQuickError('');
+                }}
+              >
+                <BookmarkPlus size={13} /> 常写
+                {quickItems.length > 0 && <span className="quick-tool-count">{quickItems.length}</span>}
               </button>
               <button type="button" className="inline-tool-button" onClick={() => openLinkHelper('items')}>
                 <Link2 size={13} /> 链接
               </button>
             </span>
           </div>
-          <div className="quick-add-row">
-            <span className="quick-add-label">常写</span>
-            <div className="quick-add-chips" aria-label="我创建的常写事项，点一下加入或移出">
-              {quickItems.map((item) => {
-                  const selected = selectedQuickItems.has(item);
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      className={`quick-chip ${selected ? 'is-added' : ''}`}
-                      aria-pressed={selected}
-                      title={selected ? '再点一次移出' : '点一下加入'}
-                      onClick={() => toggleQuickItem(item)}
-                    >
-                      {selected ? <Check size={13} /> : <Plus size={13} />}
-                      <span>{item}</span>
-                    </button>
-                  );
-              })}
-              <button
-                type="button"
-                className="quick-chip quick-chip-manage"
-                aria-expanded={managingQuick}
-                onClick={() => {
-                  setManagingQuick(!managingQuick);
-                  setQuickError('');
-                }}
-              >
-                {managingQuick ? <X size={13} /> : <Plus size={13} />}
-                <span>{managingQuick ? '收起常写' : quickItems.length ? '管理常写' : '新建常写'}</span>
-              </button>
-            </div>
-          </div>
-          {managingQuick && (
-            <div className="quick-manage-panel" role="group" aria-label="管理我创建的常写事项">
-              <div className="quick-manage-head">
-                <div>
-                  <strong>我的常写</strong>
-                  <span>只保留你亲手添加的事项，不会从日志自动生成。</span>
-                </div>
-                <button type="button" className="icon-button-quiet" onClick={() => setManagingQuick(false)} aria-label="收起常写管理">
-                  <X size={15} />
-                </button>
-              </div>
-              {quickItems.length > 0 && (
-                <div className="quick-manage-list" aria-label="已创建的常写事项">
-                  {quickItems.map((item) => (
-                    <span className="quick-managed-item" key={item}>
-                      <span>{item}</span>
-                      <button
-                        type="button"
-                        onClick={() => deleteQuickItem(item)}
-                        aria-label={`删除常写：${item}`}
-                        title="删除这个常写"
-                      >
-                        <X size={13} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div className="quick-manage-add">
-                <label className="sr-only" htmlFor="quick-item-input">新的常写事项</label>
-                <input
-                  id="quick-item-input"
-                  type="text"
-                  value={newQuickItem}
-                  maxLength={40}
-                  placeholder="自己写一个，比如：吃午饭"
-                  autoComplete="off"
-                  onChange={(event) => {
-                    setNewQuickItem(event.target.value);
-                    if (quickError) setQuickError('');
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      createQuickItem();
-                    } else if (event.key === 'Escape') {
-                      setManagingQuick(false);
-                    }
-                  }}
-                />
-                <button type="button" className="soft-button small" onClick={createQuickItem}>
-                  <Plus size={13} /> 添加
-                </button>
-              </div>
-              {quickError && <p className="quick-manage-error" role="alert">{quickError}</p>}
-            </div>
-          )}
+          <textarea
+            id="items-input"
+            ref={itemsInputRef}
+            className="items-input"
+            rows={4}
+            wrap="off"
+            value={itemsText}
+            onChange={(event) => handleAutoPairChange('items', event)}
+            placeholder={MODE_PLACEHOLDER[mode]}
+            autoComplete="off"
+            enterKeyHint="enter"
+            onKeyDown={(event) => {
+              if (handleAutoPairKeyDown(event, 'items')) return;
+              editorKeyDown(event, 'items');
+            }}
+            onCompositionStart={() => { composingRef.current = true; }}
+            onCompositionEnd={(event) => finishCompositionPair('items', event.currentTarget, event.data)}
+            aria-invalid={Boolean(formError)}
+            aria-describedby={formError ? 'composer-form-error' : undefined}
+          />
           {shoppingOpen && (
             <div className="shopping-helper" role="group" aria-label="购物平台快捷输入">
               <div className="shopping-helper-head">
@@ -849,6 +1045,8 @@ export function Composer({
                     }}
                     placeholder="如：洗衣液"
                     autoComplete="off"
+                    aria-invalid={Boolean(shoppingError)}
+                    aria-describedby={shoppingError ? 'shopping-helper-error' : undefined}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
@@ -866,6 +1064,32 @@ export function Composer({
                     onChange={(event) => setShoppingQuantity(event.target.value)}
                     placeholder="2 / 500g"
                     autoComplete="off"
+                    aria-invalid={Boolean(shoppingError)}
+                    aria-describedby={shoppingError ? 'shopping-helper-error' : undefined}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        addPurchaseToComposer();
+                      }
+                    }}
+                  />
+                </label>
+                <label className="shopping-amount-field">
+                  <span>金额（元，可空）</span>
+                  <input
+                    id="shopping-amount-input"
+                    type="text"
+                    inputMode="decimal"
+                    maxLength={12}
+                    value={shoppingAmount}
+                    onChange={(event) => {
+                      setShoppingAmount(event.target.value);
+                      setShoppingError(null);
+                    }}
+                    placeholder="如：19.9"
+                    autoComplete="off"
+                    aria-invalid={Boolean(shoppingError)}
+                    aria-describedby={shoppingError ? 'shopping-helper-error' : undefined}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault();
@@ -878,25 +1102,175 @@ export function Composer({
                   加入输入
                 </button>
               </div>
-              {shoppingError && <p className="link-helper-error" role="alert">{shoppingError}</p>}
-              <p className="shopping-preview">将写入：<code>{`[${shoppingPlatform}] 买@${shoppingProduct.trim() || '商品'}${shoppingQuantity.trim() ? `…` : ''}`}</code></p>
+              {shoppingError && <p id="shopping-helper-error" className="link-helper-error" role="alert">{shoppingError}</p>}
+              <p className="shopping-preview">
+                将写入：<code>{shoppingPreview ?? '填写内容后在这里预览'}</code>
+              </p>
             </div>
           )}
-          <textarea
-            id="items-input"
-            ref={itemsInputRef}
-            className="items-input"
-            rows={4}
-            value={itemsText}
-            onChange={(event) => {
-              setItemsText(event.target.value);
-              if (formError) setFormError(null);
-            }}
-            placeholder={MODE_PLACEHOLDER[mode]}
-            autoComplete="off"
-            enterKeyHint="enter"
-            onKeyDown={(event) => editorKeyDown(event, 'items')}
-          />
+            {managingQuick && (
+              <div ref={quickPaletteRef} id="quick-palette" className="quick-palette" role="dialog" aria-label="常写事项">
+                <div className="quick-manage-head">
+                  <div>
+                    <strong>我的常写</strong>
+                    <span>
+                      {quickDeleteMode
+                        ? `选择要删除的事项 · 已选 ${quickDeleteSelection.size} 项`
+                        : quickItems.length > 0
+                          ? `共 ${quickItems.length} 项 · 已选 ${quickItems.filter((item) => selectedQuickItems.has(item)).length} 项`
+                          : '只保留你亲手添加的事项，不会从日志自动生成。'}
+                    </span>
+                  </div>
+                  <button type="button" className="icon-button-quiet" onClick={() => closeQuickPalette(true)} aria-label="收起常写">
+                    <X size={15} />
+                  </button>
+                </div>
+                {quickItems.length > 0 ? (
+                  <div className="quick-manage-list quick-options" aria-label="我创建的常写事项">
+                    {quickItems.map((item) => {
+                      const selected = selectedQuickItems.has(item);
+                      const markedForDelete = quickDeleteMode && quickDeleteSelection.has(item);
+                      const active = quickDeleteMode ? markedForDelete : selected;
+                      return (
+                        <span
+                          className={`quick-option ${selected && !quickDeleteMode ? 'is-selected' : ''} ${markedForDelete ? 'is-delete-selected' : ''}`}
+                          key={item}
+                        >
+                          <button
+                            type="button"
+                            className={`quick-chip ${selected && !quickDeleteMode ? 'is-added' : ''}`}
+                            aria-pressed={active}
+                            aria-label={quickDeleteMode ? `${markedForDelete ? '取消选择' : '选择删除'}：${item}` : undefined}
+                            title={quickDeleteMode
+                              ? `${item} · ${markedForDelete ? '取消选择' : '选择删除'}`
+                              : `${item} · ${selected ? '再点一次移出' : '点一下加入'}`}
+                            onClick={() => {
+                              if (quickDeleteMode) {
+                                setQuickDeleteConfirm(false);
+                                setQuickDeleteSelection((previous) => {
+                                  const next = new Set(previous);
+                                  if (next.has(item)) next.delete(item);
+                                  else next.add(item);
+                                  return next;
+                                });
+                              } else {
+                                toggleQuickItem(item);
+                              }
+                            }}
+                          >
+                            <span className="quick-option-mark" aria-hidden="true">
+                              {active && <Check size={12} strokeWidth={2.6} />}
+                            </span>
+                            <span className="quick-option-label">{item}</span>
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="quick-empty">还没有常写。在下面写一个常用事项，以后就能一键加入。</p>
+                )}
+                {!quickDeleteMode && (
+                <div className="quick-manage-add">
+                  <label className="sr-only" htmlFor="quick-item-input">新的常写事项</label>
+                  <input
+                    id="quick-item-input"
+                    type="text"
+                    value={newQuickItem}
+                    maxLength={40}
+                    placeholder="自己写一个，比如：吃午饭"
+                    autoComplete="off"
+                    aria-invalid={Boolean(quickError)}
+                    aria-describedby={quickError ? 'quick-manage-error' : undefined}
+                    onChange={(event) => {
+                      setNewQuickItem(event.target.value);
+                      if (quickError) setQuickError('');
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        createQuickItem();
+                      } else if (event.key === 'Escape') {
+                        closeQuickPalette(true);
+                      }
+                    }}
+                  />
+                  <button type="button" className="soft-button small" onClick={createQuickItem}>
+                    <Plus size={13} /> 添加
+                  </button>
+                </div>
+                )}
+                {quickError && <p id="quick-manage-error" className="quick-manage-error" role="alert">{quickError}</p>}
+                <div className="quick-palette-foot">
+                  {quickDeleteMode ? (
+                    <>
+                      <span>
+                        {quickDeleteConfirm
+                          ? `再次确认：将删除这 ${quickDeleteSelection.size} 项常写。`
+                          : quickDeleteSelection.size > 0
+                            ? `已选 ${quickDeleteSelection.size} 项，可继续勾选；确认后才会删除。`
+                            : '点事项前的圆圈，选择要删除的常写。'}
+                      </span>
+                      <div className="quick-palette-actions">
+                        {quickDeleteConfirm ? (
+                          <>
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => setQuickDeleteConfirm(false)}
+                            >
+                              返回
+                            </button>
+                            <button
+                              type="button"
+                              className="danger-button small quick-delete-confirm"
+                              onClick={confirmDeleteQuickItems}
+                            >
+                              <Trash2 size={13} /> 确认删除（{quickDeleteSelection.size}）
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className="text-button" onClick={exitQuickDeleteMode}>
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="danger-button small quick-delete-submit"
+                              disabled={quickDeleteSelection.size === 0}
+                              onClick={() => setQuickDeleteConfirm(true)}
+                            >
+                              <Trash2 size={13} /> 删除所选{quickDeleteSelection.size > 0 ? `（${quickDeleteSelection.size}）` : ''}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span>点事项加入或移出 · 点空白处或按 Esc 收起。</span>
+                      <div className="quick-palette-actions">
+                        <button
+                          type="button"
+                          className="text-button danger-text quick-delete-start"
+                          onClick={() => {
+                            setQuickDeleteMode(true);
+                            setQuickDeleteSelection(new Set());
+                            setQuickDeleteConfirm(false);
+                            setQuickError('');
+                          }}
+                        >
+                          <Trash2 size={13} /> 批量删除
+                        </button>
+                        <button type="button" className="soft-button small" onClick={() => closeQuickPalette(true)}>
+                          完成
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
           {renderLinkHelper('items')}
 
           {mode === 'now' && (
@@ -932,7 +1306,10 @@ export function Composer({
                 id="background-input"
                 type="text"
                 value={background}
-                onChange={(event) => setBackground(event.target.value)}
+                onChange={(event) => handleAutoPairChange('background', event)}
+                onKeyDown={(event) => { handleAutoPairKeyDown(event, 'background'); }}
+                onCompositionStart={() => { composingRef.current = true; }}
+                onCompositionEnd={(event) => finishCompositionPair('background', event.currentTarget, event.data)}
                 placeholder={backgroundKind === 'waiting' ? '比如：AI 生成完成、等外卖' : '比如：看《一起同过窗 2》'}
                 maxLength={160}
                 autoComplete="off"
@@ -941,7 +1318,7 @@ export function Composer({
                 <div className="active-background-inline">
                   <span>
                     {active.kind === 'waiting' ? <Hourglass size={15} /> : <Headphones size={15} />}{' '}
-                    {active.kind === 'waiting' ? '正在等待' : '正在背景播放'}：{active.label}
+                    {active.kind === 'waiting' ? '正在等待' : '正在背景播放'}：{applyTyporaSmartDashes(active.label)}
                   </span>
                   <button type="button" className="text-button" onClick={stopBackground}>
                     <Square size={12} fill="currentColor" />{' '}
@@ -960,7 +1337,7 @@ export function Composer({
               <span className="background-icon">
                 {active.kind === 'waiting' ? <Hourglass size={15} /> : <Headphones size={15} />}
               </span>
-              <strong>{active.label}</strong>
+              <strong>{applyTyporaSmartDashes(active.label)}</strong>
               <label className="check-label">
                 <input
                   type="checkbox"
@@ -984,7 +1361,10 @@ export function Composer({
                 id="location-input"
                 type="text"
                 value={location}
-                onChange={(event) => setLocation(event.target.value)}
+                onChange={(event) => handleAutoPairChange('location', event)}
+                onKeyDown={(event) => { handleAutoPairKeyDown(event, 'location'); }}
+                onCompositionStart={() => { composingRef.current = true; }}
+                onCompositionEnd={(event) => finishCompositionPair('location', event.currentTarget, event.data)}
                 onFocus={() => setLocationOpen(true)}
                 onBlur={() => window.setTimeout(() => setLocationOpen(false), 120)}
                 placeholder="可选，例如：株洲"
@@ -993,6 +1373,21 @@ export function Composer({
                 aria-autocomplete="list"
                 aria-controls="recent-location-suggestions"
               />
+              {location && (
+                <button
+                  type="button"
+                  className="location-clear"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setLocation('');
+                    setLocationOpen(false);
+                  }}
+                  aria-label="清除地点"
+                  title="清除地点"
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
             {locationOpen && locationSuggestions.length > 0 && (
               <div
@@ -1012,7 +1407,7 @@ export function Composer({
                       setLocationOpen(false);
                     }}
                   >
-                    <MapPin size={11} aria-hidden="true" /> {name}
+                    <MapPin size={11} aria-hidden="true" /> {applyTyporaSmartDashes(name)}
                   </button>
                 ))}
               </div>
@@ -1035,15 +1430,20 @@ export function Composer({
               ref={noteInputRef}
               rows={2}
               value={note}
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => handleAutoPairChange('note', event)}
               placeholder="此刻想到的…"
-              onKeyDown={(event) => editorKeyDown(event, 'note')}
+              onKeyDown={(event) => {
+                if (handleAutoPairKeyDown(event, 'note')) return;
+                editorKeyDown(event, 'note');
+              }}
+              onCompositionStart={() => { composingRef.current = true; }}
+              onCompositionEnd={(event) => finishCompositionPair('note', event.currentTarget, event.data)}
             />
           </div>
           {renderLinkHelper('note')}
 
           {formError && (
-            <p className="form-error" role="alert">{formError}</p>
+            <p id="composer-form-error" className="form-error" role="alert">{formError}</p>
           )}
 
           <div className="composer-submit-row">

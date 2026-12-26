@@ -84,9 +84,17 @@ export interface SyncSnapshot {
   app: 'lifelog-now-sync';
   schema: 1;
   deviceId: string;
+  deviceName?: string | null;
   generatedAt: number;
   entries: Entry[];
   legacyDocuments: LegacyDocument[];
+}
+
+export interface SyncDeviceInfo {
+  deviceId: string;
+  deviceName: string | null;
+  generatedAt: number;
+  isCurrent: boolean;
 }
 
 export interface LocalSettings {
@@ -95,6 +103,7 @@ export interface LocalSettings {
   googleClientId: string;
   driveFolderName: string;
   lastSyncAt: number | null;
+  lastSyncDevices: SyncDeviceInfo[] | null;
   lastBackupAt: number | null;
 }
 

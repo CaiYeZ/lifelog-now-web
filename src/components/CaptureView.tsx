@@ -31,11 +31,22 @@ export function CaptureView({
 }) {
   const todayKey = currentDayKey(new Date(), api.settings.dayBoundaryHour);
   const [timelineOrder, setTimelineOrder] = useState<CaptureTimelineOrder>(readCaptureOrder);
+  const [wideTimeline, setWideTimeline] = useState(
+    () => window.matchMedia('(min-width: 901px)').matches
+  );
 
   useEffect(() => {
     const refreshOrder = () => setTimelineOrder(readCaptureOrder());
     window.addEventListener(PREFERENCES_CHANGED_EVENT, refreshOrder);
     return () => window.removeEventListener(PREFERENCES_CHANGED_EVENT, refreshOrder);
+  }, []);
+
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 901px)');
+    const update = () => setWideTimeline(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
   }, []);
 
   const changeTimelineOrder = (next: CaptureTimelineOrder) => {
@@ -60,6 +71,7 @@ export function CaptureView({
           compact
           order={timelineOrder === 'newest' ? 'desc' : 'asc'}
           onOrderChange={(next) => changeTimelineOrder(next === 'desc' ? 'newest' : 'oldest')}
+          stackedOverview={wideTimeline}
         />
       </div>
     </div>

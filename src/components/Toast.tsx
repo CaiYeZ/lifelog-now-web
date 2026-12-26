@@ -23,7 +23,11 @@ export function Toast({
 
   const Icon = toast.tone === 'success' ? CheckCircle2 : toast.tone === 'error' ? AlertCircle : Info;
   return (
-    <div className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
+    <div
+      className={`toast toast-${toast.tone}`}
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
+    >
       <Icon size={19} aria-hidden="true" />
       <span>{toast.message}</span>
       <button type="button" onClick={onDismiss} aria-label="关闭提示">
