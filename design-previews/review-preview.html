@@ -1,0 +1,1162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>此刻 · 重读页静态预览</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --ink: #202122;
+      --ink-soft: #46494a;
+      --muted: #626668;
+      --faint: #606568;
+      --line: #e7e8e9;
+      --line-soft: #f2f2f3;
+      --line-strong: #d6d8d9;
+      --moss: #9b3e28;
+      --moss-dark: #803019;
+      --moss-soft: #f5e1d7;
+      --terracotta: #9b3e28;
+      --terracotta-soft: #f5e1d7;
+      --ochre: #7f551b;
+      --ochre-soft: #f4e8ce;
+      --sidebar: #fbfbfb;
+      --font-ui: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100%;
+      color: var(--ink);
+      background: var(--bg);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    button, input, select { font: inherit; }
+    button { color: inherit; }
+    button:disabled { cursor: not-allowed; opacity: 0.65; }
+    svg { flex: 0 0 auto; }
+
+    .app { display: flex; min-height: 100vh; }
+
+    /* ---------- quiet sidebar (same shell as today-preview.html) ---------- */
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      display: flex;
+      width: 226px;
+      height: 100vh;
+      flex: 0 0 226px;
+      flex-direction: column;
+      padding: 28px 16px 22px;
+      border-right: 1px solid var(--line);
+      background: var(--sidebar);
+    }
+
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 6px; }
+
+    .seal {
+      display: grid;
+      width: 40px;
+      height: 40px;
+      flex: 0 0 40px;
+      place-items: center;
+      border-radius: 11px 11px 11px 4px;
+      color: #fff9ef;
+      background: linear-gradient(145deg, #b55539, #963e28);
+      box-shadow: 0 4px 10px rgba(100, 44, 24, 0.16), inset 0 1px rgba(255, 255, 255, 0.2);
+      font-family: "KaiTi", "STKaiti", var(--font-serif);
+      font-size: 25px;
+      line-height: 1;
+    }
+
+    .brand-copy { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+    .brand-name { font-family: var(--font-serif); font-size: 23px; font-weight: 600; letter-spacing: 0.12em; line-height: 1.15; }
+    .brand-wordmark { color: var(--muted); font-size: 9px; font-weight: 600; letter-spacing: 0.2em; }
+    .brand-tagline { margin-top: 4px; color: var(--muted); font-size: 11px; letter-spacing: 0.02em; white-space: nowrap; }
+
+    .nav { display: flex; flex-direction: column; gap: 3px; margin-top: 35px; }
+
+    .nav-item {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 11px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      color: var(--ink-soft);
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .nav-item svg { width: 17px; height: 17px; flex: 0 0 17px; stroke-width: 1.75; }
+    .nav-item .nav-label { display: flex; flex-direction: column; gap: 1px; font-size: 13px; font-weight: 500; line-height: 1.35; }
+    .nav-item small { color: var(--muted); font-size: 10.5px; font-weight: 400; }
+    .nav-item:hover { background: #f4f4f4; }
+    .nav-item.is-active { color: #171819; background: #f0f0f0; font-weight: 600; }
+    .nav-item.is-active small { color: #777b7c; }
+    .nav-item.is-active svg { color: var(--moss); }
+
+    .sidebar-bottom { margin-top: auto; }
+
+    .sync-box {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #f8f9f8;
+    }
+
+    .sync-icon { display: grid; width: 31px; height: 31px; flex: 0 0 31px; place-items: center; border-radius: 8px; color: var(--moss); background: var(--moss-soft); }
+    .sync-icon svg { width: 16px; height: 16px; }
+    .sync-copy { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+    .sync-copy strong { color: var(--ink-soft); font-size: 11.5px; font-weight: 600; }
+    .sync-copy small { color: var(--muted); font-size: 10.5px; }
+    .sidebar-motto { margin: 18px 8px 0; color: var(--muted); font-family: var(--font-serif); font-size: 10.5px; line-height: 1.8; }
+
+    /* ---------- the shared page heading (kept from 落笔 / 设置) ---------- */
+
+    .main { min-width: 0; flex: 1; padding: 31px 48px 72px; }
+    .page { width: 100%; max-width: 1120px; margin: 0 auto; }
+
+    .view-heading { display: block; margin: 0 0 24px; }
+    .eyebrow { color: var(--terracotta); font-size: 12px; font-weight: 700; letter-spacing: 0.2em; line-height: 1.2; }
+    .view-heading h1 {
+      margin: 7px 0 0;
+      font-family: var(--font-serif);
+      font-size: clamp(32px, 2.7vw, 38px);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.22;
+    }
+    .view-heading > p { margin: 6px 0 5px; color: var(--muted); font-family: var(--font-serif); font-size: 13px; line-height: 1.7; }
+
+    /* ---------- quiet white sheets ---------- */
+
+    .sheet {
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--surface);
+      box-shadow: 0 1px 2px rgba(20, 20, 20, 0.022), 0 14px 36px rgba(20, 20, 20, 0.038);
+    }
+
+    /* ---------- your notebook: search and filters ---------- */
+
+    .review-hero {
+      display: grid;
+      margin-bottom: 24px;
+      padding: 24px 28px 22px;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 8px 16px;
+      overflow: hidden;
+    }
+
+    .review-hero-mark {
+      display: grid;
+      width: 44px;
+      height: 44px;
+      place-items: center;
+      border-radius: 12px;
+      color: var(--ink-soft);
+      background: var(--line-soft);
+    }
+    .review-hero-mark svg { width: 22px; height: 22px; }
+
+    .review-hero .eyebrow { color: var(--moss); font-weight: 600; letter-spacing: 0.06em; line-height: 1.4; }
+    .review-hero h2 {
+      margin: 3px 0 4px;
+      color: var(--ink);
+      font-family: var(--font-ui);
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.4;
+    }
+    .review-hero p { max-width: 680px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+
+    .review-hero-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 16px;
+      grid-column: 2;
+    }
+
+    .search-box {
+      display: flex;
+      width: min(330px, 100%);
+      min-height: 38px;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      color: var(--muted);
+      background: #fafafa;
+      transition: border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+    }
+    .search-box:focus-within { border-color: rgba(155, 62, 40, 0.5); background: #fff; box-shadow: 0 0 0 3px rgba(155, 62, 40, 0.08); }
+    .search-box > svg { width: 17px; height: 17px; color: var(--muted); }
+    .search-box input {
+      min-width: 0;
+      flex: 1;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      color: var(--ink);
+      background: transparent;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .search-box input::placeholder { color: var(--muted); }
+    .search-box input::-webkit-search-cancel-button,
+    .search-box input::-webkit-search-decoration { display: none; -webkit-appearance: none; appearance: none; }
+    .search-box button { display: grid; padding: 2px; border: 0; place-items: center; color: var(--muted); background: transparent; cursor: pointer; }
+    .search-box button svg { width: 16px; height: 16px; }
+
+    .soft-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 38px;
+      padding: 8px 13px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      color: var(--ink-soft);
+      background: #fff;
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+    }
+    .soft-button:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); background: #f7f8f7; }
+    .soft-button svg { width: 15px; height: 15px; }
+
+    .review-filter {
+      display: inline-flex;
+      min-height: 38px;
+      align-items: center;
+      gap: 5px;
+      padding: 0 6px 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      color: var(--muted);
+      background: #fff;
+      font-size: 12.5px;
+    }
+    .review-filter > svg { width: 14px; height: 14px; }
+    .review-filter select {
+      max-width: 160px;
+      padding: 5px 2px;
+      border: 0;
+      outline: 0;
+      color: var(--ink-soft);
+      background: transparent;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .review-clear-filters { padding: 5px 6px; border: 0; color: var(--moss); background: transparent; font-size: 12px; cursor: pointer; }
+    .review-clear-filters:hover { color: var(--moss-dark); }
+    .text-button { display: inline-flex; min-height: 32px; align-items: center; gap: 4px; padding: 5px 6px; border: 0; color: var(--muted); background: transparent; font-size: 12px; line-height: 1.5; cursor: pointer; }
+    .text-button:hover { color: var(--moss-dark); }
+    .review-filter-mobile { display: none; }
+
+    .review-active-filters { display: none; }
+    .review-active-filter {
+      display: inline-flex;
+      min-height: 44px;
+      align-items: center;
+      gap: 5px;
+      padding: 8px 11px;
+      border: 1px solid rgba(155, 62, 40, 0.24);
+      border-radius: 99px;
+      color: var(--moss-dark);
+      background: var(--moss-soft);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .review-active-filter svg { width: 13px; height: 13px; }
+    .review-filter-count {
+      display: inline-grid;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 99px;
+      place-items: center;
+      color: #fff;
+      background: var(--moss);
+      font-size: 12px;
+      line-height: 1;
+    }
+
+    /* ---------- the year, left as traces ---------- */
+
+    .activity-card { margin: 24px 0; padding: 22px 24px 16px; }
+
+    .activity-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .activity-title { display: flex; align-items: center; gap: 10px; }
+    .activity-icon {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      flex: 0 0 36px;
+      place-items: center;
+      border-radius: 10px;
+      color: var(--ink-soft);
+      background: var(--line-soft);
+    }
+    .activity-icon svg { width: 18px; height: 18px; }
+    .activity-title h2 { margin: 0; color: var(--ink); font-size: 17px; font-weight: 700; letter-spacing: 0.01em; line-height: 1.4; }
+
+    .activity-summary { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 12px; }
+    .activity-summary strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+    .activity-year select { padding: 4px 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-soft); background: #fff; font-size: 12px; }
+
+    .activity-caption { margin: 10px 0 14px; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+
+    .heatmap-scroll { overflow-x: auto; padding: 6px 2px 10px; border-radius: 8px; }
+    .heatmap-canvas { --heat-size: 14px; width: max-content; min-width: 100%; }
+    .heatmap-months { display: grid; column-gap: 3px; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+    .heatmap-months span { white-space: nowrap; }
+    .heatmap-body { display: flex; align-items: flex-start; gap: 5px; }
+    .heatmap-weekdays {
+      display: grid;
+      width: 22px;
+      flex: 0 0 22px;
+      grid-template-rows: repeat(7, var(--heat-size));
+      row-gap: 3px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: var(--heat-size);
+      text-align: right;
+    }
+    .heatmap-grid { display: grid; gap: 3px; }
+    .heatmap-cell, .heatmap-swatch {
+      padding: 0;
+      border: 1px solid rgba(32, 33, 34, 0.06);
+      border-radius: 3px;
+      background: #f0f1f0;
+    }
+    .heatmap-cell { width: var(--heat-size); height: var(--heat-size); cursor: pointer; }
+    .heatmap-swatch { display: inline-block; width: 11px; height: 11px; }
+    .heatmap-cell.is-outside { cursor: default; opacity: 0.38; }
+    .heatmap-cell:not(:disabled):hover, .heatmap-cell:not(:disabled):focus-visible {
+      z-index: 1;
+      outline: 2px solid var(--moss);
+      outline-offset: 1px;
+    }
+    .heatmap-cell.level-0, .heatmap-swatch.level-0 { background: #f0f1f0; }
+    .heatmap-cell.level-1, .heatmap-swatch.level-1 { background: #f6e8df; }
+    .heatmap-cell.level-2, .heatmap-swatch.level-2 { background: #e4c2b0; }
+    .heatmap-cell.level-3, .heatmap-swatch.level-3 { background: #c0866b; }
+    .heatmap-cell.level-4, .heatmap-swatch.level-4 { background: #9b3e28; }
+
+    .activity-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+    .heatmap-legend { display: flex; align-items: center; gap: 4px; }
+
+    /* ---------- the archive: flat tiles, hairline separators ---------- */
+
+    .archive { display: flex; flex-direction: column; gap: 16px; }
+    .year-group { display: flex; flex-direction: column; gap: 12px; }
+    .year-months { display: flex; flex-direction: column; gap: 12px; }
+
+    .month-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+
+    .month-card {
+      position: relative;
+      display: flex;
+      min-height: 108px;
+      align-items: flex-start;
+      justify-content: flex-start;
+      flex-direction: column;
+      gap: 6px;
+      padding: 15px 16px 13px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      color: var(--ink);
+      background: #fff;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .month-card:hover:not(:disabled) { border-color: var(--line-strong); background: #fafbfa; }
+    .month-card[aria-expanded="true"],
+    .month-card[aria-expanded="true"]:hover:not(:disabled) { border-color: rgba(155, 62, 40, 0.42); background: #fbf1eb; }
+    .month-card-date { display: flex; align-items: baseline; gap: 3px; }
+    .month-card-date strong { color: var(--ink); font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; }
+    .month-card-date small { color: var(--muted); font-size: 12px; font-weight: 500; }
+    .month-card-meta { color: var(--muted); font-size: 12px; line-height: 1.55; }
+    .month-card-blocks::before { content: " · "; }
+    .month-card-chevron { position: absolute; top: 15px; right: 14px; width: 16px; height: 16px; color: #a4a7a8; transition: transform 180ms ease, color 180ms ease; }
+    .month-card[aria-expanded="true"] .month-card-chevron { color: var(--moss); transform: rotate(180deg); }
+
+    .month-card.is-empty { border-style: dashed; border-color: var(--line); background: #fbfbfb; cursor: default; opacity: 1; }
+    .month-card.is-empty .month-card-date strong { color: var(--faint); font-weight: 500; }
+    .month-card.is-empty .month-card-meta { color: var(--faint); }
+
+    .month-days-panel { margin-top: 16px; }
+    .month-days-heading { display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px 2px; }
+    .month-days-heading strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+    .month-days-heading span { color: var(--muted); font-size: 12px; }
+
+    .day-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+
+    .day-card {
+      display: flex;
+      min-height: 96px;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      color: var(--ink);
+      background: #fff;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .day-card:hover { border-color: var(--line-strong); background: #fafbfa; }
+    .day-card-date {
+      display: flex;
+      width: 56px;
+      flex: 0 0 56px;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding-right: 14px;
+      border-right: 1px solid var(--line);
+    }
+    .day-card-date strong { color: var(--ink); font-size: 28px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; }
+    .day-card-date-legacy strong { color: var(--moss); }
+    .day-card-date small { color: var(--muted); font-size: 12px; }
+    .day-card-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+    .day-card-meta { color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .day-card-snippet {
+      display: -webkit-box;
+      overflow: hidden;
+      color: var(--ink-soft);
+      font-size: 13.5px;
+      line-height: 1.65;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+    .day-card-arrow { width: 18px; height: 18px; color: #a4a7a8; opacity: 0.75; transition: color 150ms ease, opacity 150ms ease; }
+    .day-card:hover .day-card-arrow { color: var(--moss); opacity: 1; }
+
+    .year-card {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      color: var(--ink);
+      background: #fff;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .year-card:hover { border-color: var(--line-strong); background: #fafbfa; }
+    .year-card-date { display: flex; min-width: 92px; align-items: baseline; gap: 4px; padding-right: 14px; border-right: 1px solid var(--line); }
+    .year-card-date strong { color: var(--ink); font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+    .year-card-date small { color: var(--muted); font-size: 12px; font-weight: 500; }
+    .year-card-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+    .year-card-copy strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+    .year-card-copy small { color: var(--muted); font-size: 12px; }
+    .archive-card-action { flex: 0 0 auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .archive-chevron { width: 18px; height: 18px; color: #a4a7a8; transition: transform 160ms ease, color 160ms ease; }
+    .year-card[aria-expanded="true"] .archive-chevron { color: var(--moss); transform: rotate(180deg); }
+    .year-card[aria-expanded="true"] .archive-card-action { color: var(--moss); }
+
+    /* ---------- search results: flat rows, one highlight ---------- */
+
+    .search-results { max-width: 850px; }
+    .section-heading { display: flex; align-items: baseline; gap: 11px; margin: 0 0 14px; }
+    .section-heading h2 { margin: 0; color: var(--ink); font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
+    .section-heading > span { color: var(--muted); font-size: 12px; }
+    .search-result-list { display: flex; flex-direction: column; }
+    .search-result-card {
+      display: grid;
+      align-items: center;
+      gap: 5px 15px;
+      padding: 14px 12px;
+      border: 0;
+      border-bottom: 1px solid var(--line-soft);
+      border-radius: 0;
+      color: var(--ink);
+      background: transparent;
+      grid-template-columns: 134px minmax(0, 1fr) auto;
+      text-align: left;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+    .search-result-card:hover { background: #f7f8f7; }
+    .search-result-date { color: var(--ink-soft); font-size: 12px; font-weight: 600; }
+    .mode-text-cutoff { color: var(--terracotta); }
+    .mode-text-now { color: var(--moss); }
+    .mode-text-start { color: var(--ochre); }
+    .mode-text-legacy { color: var(--moss); }
+    .search-result-text {
+      display: -webkit-box;
+      overflow: hidden;
+      color: var(--ink-soft);
+      font-size: 13.5px;
+      line-height: 1.7;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+    .search-result-text mark { padding: 0 2px; border-radius: 2px; color: inherit; background: #f6e8df; }
+    .search-result-card > svg { width: 17px; height: 17px; color: var(--muted); }
+
+    .soft-button.search-more { display: flex; margin: 14px auto 0; }
+
+    .plain-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 20px; color: var(--muted); text-align: center; }
+    .plain-empty > svg { width: 34px; height: 34px; color: var(--moss); opacity: 0.7; }
+    .plain-empty p { max-width: 400px; margin: 0; font-family: var(--font-ui); font-size: 13px; line-height: 1.8; }
+    .plain-empty .soft-button { margin-top: 2px; }
+
+    /* ---------- mobile filter sheet ---------- */
+
+    .filter-sheet {
+      width: min(560px, 100%);
+      max-width: 100%;
+      max-height: 84dvh;
+      margin: auto 0 0;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 20px 20px 0 0;
+      color: var(--ink);
+      background: #fff;
+      box-shadow: 0 -12px 40px rgba(20, 20, 20, 0.14);
+    }
+    .filter-sheet[open] { display: flex; flex-direction: column; }
+    .filter-sheet::backdrop { background: rgba(22, 24, 23, 0.34); backdrop-filter: blur(2px); }
+    .filter-sheet-inner { overflow-y: auto; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); }
+    .filter-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .filter-sheet-head h2 { margin: 0; color: var(--ink); font-size: 20px; font-weight: 600; line-height: 1.35; }
+    .filter-sheet-close { display: grid; width: 44px; height: 44px; flex: 0 0 44px; padding: 0; border: 0; border-radius: 10px; place-items: center; color: var(--muted); background: transparent; cursor: pointer; }
+    .filter-sheet-close:hover { background: #f4f5f4; color: var(--ink); }
+    .filter-sheet-close svg { width: 18px; height: 18px; }
+    .filter-sheet-hint { margin: 8px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+    .filter-sheet-field { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; color: var(--ink-soft); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+    .filter-sheet-field select { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--ink); background: #fafafa; font-size: 14px; font-weight: 500; }
+    .filter-sheet-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+    .filter-sheet-actions .text-button { padding: 5px 6px; border: 0; color: var(--moss); background: transparent; font-size: 12px; cursor: pointer; }
+    .filter-sheet-actions .text-button:hover { color: var(--moss-dark); }
+    .filter-sheet-actions .primary-button { display: inline-flex; min-height: 44px; flex: 1; align-items: center; justify-content: center; gap: 9px; padding: 10px 16px; border: 1px solid var(--moss); border-radius: 10px; color: #fff; background: var(--moss); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; cursor: pointer; }
+    .filter-sheet-actions .primary-button:hover { border-color: var(--moss-dark); background: var(--moss-dark); }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { scroll-behavior: auto !important; }
+      .month-card, .month-card-chevron, .day-card, .day-card-arrow, .year-card, .archive-chevron, .search-box, .soft-button, .search-result-card { transition: none; }
+    }
+
+    /* ---------- compact step (900px and below), as on the today preview ---------- */
+
+    @media (max-width: 900px) {
+      .sidebar { display: none; }
+      .main { padding: 24px 24px 54px; }
+      .view-heading { margin-bottom: 22px; }
+      .review-hero { padding: 20px 18px 18px; gap: 6px 12px; border-radius: 16px; }
+      .review-hero-mark { width: 40px; height: 40px; border-radius: 11px; }
+      .review-hero h2 { font-size: 20px; }
+      .review-hero p { font-size: 12.5px; }
+      .activity-card { padding: 18px 16px 14px; border-radius: 16px; }
+      .activity-title h2 { font-size: 16px; }
+      .activity-summary strong { font-size: 14px; }
+      .activity-caption { font-size: 12px; }
+      .month-card { min-height: 104px; padding: 13px 14px 12px; }
+      .month-card-date strong { font-size: 27px; }
+      .month-card-chevron { top: 13px; right: 12px; }
+      .month-days-heading strong { font-size: 13.5px; }
+      .day-card { min-height: 90px; padding: 13px 14px; gap: 12px; }
+      .day-card-date { width: 52px; flex-basis: 52px; padding-right: 12px; }
+      .day-card-date strong { font-size: 25px; }
+      .day-card-snippet { font-size: 13px; }
+      .year-card-date strong { font-size: 26px; }
+      .section-heading h2 { font-size: 16px; }
+      .search-result-text { font-size: 13px; }
+    }
+
+    /* ---------- phone step (660px and below) ---------- */
+
+    @media (max-width: 660px) {
+      .main { padding: 21px 16px 54px; }
+      .view-heading h1 { font-size: 29px; }
+      .view-heading > p { font-size: 12px; line-height: 1.8; margin-top: 8px; }
+      .review-hero { padding: 18px 16px 16px; gap: 6px 12px; }
+      .review-hero-actions { grid-column: 1 / -1; margin-top: 14px; gap: 8px; }
+      .review-hero-actions .search-box { flex: 1 1 100%; min-height: 44px; width: 100%; }
+      .review-hero-actions .shuffle-button { flex: 1 1 auto; min-height: 44px; }
+      .review-hero .review-filter, .review-hero .review-clear-filters { display: none; }
+      .review-filter-mobile {
+        display: inline-flex;
+        min-height: 44px;
+        align-items: center;
+        gap: 6px;
+        padding: 0 13px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        color: var(--ink-soft);
+        background: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .review-filter-mobile svg { width: 16px; height: 16px; }
+      .review-active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 2px; grid-column: 1 / -1; }
+      .review-active-filters[hidden] { display: none; }
+      .activity-card { padding: 16px 14px 12px; }
+      .activity-title h2 { font-size: 16px; }
+      .heatmap-canvas { --heat-size: 19px; }
+      .activity-foot { align-items: flex-start; flex-direction: column; }
+      .month-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+      .month-card { min-height: 98px; gap: 5px; padding: 12px 11px 11px; border-radius: 12px; }
+      .month-card-date strong { font-size: 26px; }
+      .month-card-blocks { display: block; line-height: 1.5; }
+      .month-card-blocks::before { content: ""; }
+      .month-card-chevron { top: 12px; right: 9px; }
+      .month-card.is-empty { display: none; }
+      .month-days-heading strong { font-size: 13px; }
+      .day-card-grid { grid-template-columns: minmax(0, 1fr); }
+      .day-card { min-height: 88px; padding: 13px; gap: 12px; }
+      .day-card-date { width: 48px; flex-basis: 48px; padding-right: 10px; }
+      .day-card-date strong { font-size: 24px; }
+      .year-card { gap: 10px; padding: 12px 13px; }
+      .year-card-date { min-width: 70px; padding-right: 10px; }
+      .year-card-date strong { font-size: 24px; }
+      .archive-card-action { display: none; }
+      .search-result-card { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px 10px; }
+      .search-result-date { grid-column: 1; }
+      .search-result-text { grid-column: 1; }
+      .search-result-card > svg { grid-row: 1 / 3; grid-column: 2; }
+      .filter-sheet { border-radius: 18px 18px 0 0; }
+      .filter-sheet-inner { padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+      .filter-sheet-head h2 { font-size: 19px; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+    <symbol id="i-footprints" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.5-8 12-8 12s-8-7.5-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar" aria-label="主导航">
+      <div class="brand">
+        <span class="seal">记</span>
+        <div class="brand-copy">
+          <span class="brand-name">此刻</span>
+          <span class="brand-wordmark">LIFELOG</span>
+          <span class="brand-tagline">日子经过，就留下痕迹</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-pen"/></svg><span class="nav-label">落笔<small>写下此刻</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-calendar"/></svg><span class="nav-label">今日<small>一天的一页</small></span></button>
+        <button class="nav-item is-active" type="button" aria-current="page"><svg aria-hidden="true"><use href="#i-book"/></svg><span class="nav-label">重读<small>和过去重逢</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-settings"/></svg><span class="nav-label">设置<small>同步与备份</small></span></button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sync-box">
+          <span class="sync-icon"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span>
+          <span class="sync-copy"><strong>设置同步</strong><small>先配置 Google Drive</small></span>
+        </div>
+        <p class="sidebar-motto">不用开始，<br/>只记下这一刻。</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="page review-view">
+        <header class="view-heading">
+          <span class="eyebrow" aria-hidden="true">READ IT AGAIN</span>
+          <h1>重读，是另一半。</h1>
+          <p>写下来是为了留下。再翻开，才会发现那些日子怎样慢慢成了现在的你。</p>
+        </header>
+
+        <section class="review-hero sheet" aria-labelledby="review-hero-title">
+          <span class="review-hero-mark" aria-hidden="true"><svg><use href="#i-book"/></svg></span>
+          <div>
+            <span class="eyebrow" aria-hidden="true">你的本子</span>
+            <h2 id="review-hero-title"></h2>
+            <p id="review-hero-desc"></p>
+          </div>
+          <div class="review-hero-actions">
+            <label class="search-box">
+              <svg aria-hidden="true"><use href="#i-search"/></svg>
+              <span class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">在日志中搜索</span>
+              <input id="preview-search" type="search" placeholder="搜一个词，回到那一天…" autocomplete="off" />
+              <button type="button" id="search-clear" aria-label="清除搜索" hidden><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+            </label>
+            <button type="button" class="soft-button shuffle-button"><svg aria-hidden="true"><use href="#i-shuffle"/></svg>随手翻一页</button>
+            <label class="review-filter" id="filter-year-label">
+              <select aria-label="按年份筛选" id="filter-year"></select>
+            </label>
+            <label class="review-filter">
+              <svg aria-hidden="true"><use href="#i-pin"/></svg>
+              <select aria-label="按地点筛选" id="filter-place">
+                <option value="all">全部地点</option>
+                <option value="株洲">株洲</option>
+                <option value="长沙">长沙</option>
+                <option value="杭州">杭州</option>
+              </select>
+            </label>
+            <label class="review-filter">
+              <select aria-label="按记录类型筛选" id="filter-type">
+                <option value="all">全部类型</option>
+                <option value="cutoff">截止</option>
+                <option value="now">此刻</option>
+                <option value="start">开始</option>
+                <option value="legacy">历史原稿</option>
+              </select>
+            </label>
+            <button type="button" class="review-clear-filters" id="clear-filters" hidden>清除筛选</button>
+            <button type="button" class="review-filter-mobile" id="open-filters" aria-haspopup="dialog" aria-controls="review-filter-sheet">
+              <svg aria-hidden="true"><use href="#i-sliders"/></svg>筛选
+              <span class="review-filter-count" id="filter-count" hidden>1</span>
+            </button>
+          </div>
+          <div class="review-active-filters" id="active-filters" aria-label="已选筛选条件" hidden></div>
+        </section>
+
+        <section class="activity-card sheet" aria-labelledby="activity-heading" id="activity-card">
+          <div class="activity-head">
+            <div class="activity-title">
+              <span class="activity-icon" aria-hidden="true"><svg><use href="#i-footprints"/></svg></span>
+              <h2 id="activity-heading">日子留下的密度</h2>
+            </div>
+            <div class="activity-summary" id="activity-summary"></div>
+          </div>
+          <p class="activity-caption">每一格是一天，颜色只看当天留下了多少个时间块。这里不计算时长，也不把记录较密的一天算成更高效。</p>
+          <div class="heatmap-scroll" tabindex="0" aria-label="年度足迹，可横向滚动">
+            <div class="heatmap-canvas" id="heatmap-canvas"></div>
+          </div>
+          <div class="activity-foot" id="activity-foot">
+            <div class="heatmap-legend" aria-label="颜色图例：时间块数量由少到多">
+              <span>少</span>
+              <i class="heatmap-swatch level-0"></i><i class="heatmap-swatch level-1"></i><i class="heatmap-swatch level-2"></i><i class="heatmap-swatch level-3"></i><i class="heatmap-swatch level-4"></i>
+              <span>多</span>
+            </div>
+            <span id="activity-hint"></span>
+          </div>
+        </section>
+
+        <div id="review-main"></div>
+
+        <dialog id="review-filter-sheet" class="filter-sheet" aria-labelledby="review-filter-title">
+          <div class="filter-sheet-inner">
+            <header class="filter-sheet-head">
+              <h2 id="review-filter-title">筛选记录</h2>
+              <button type="button" class="filter-sheet-close" id="close-filters" aria-label="关闭筛选"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+            </header>
+            <p class="filter-sheet-hint">按年份、地点或记录类型缩小范围。搜索词不会受影响。</p>
+            <label class="filter-sheet-field"><span>年份</span><select id="sheet-year"></select></label>
+            <label class="filter-sheet-field"><span>地点</span><select id="sheet-place"><option value="all">全部地点</option><option value="株洲">株洲</option><option value="长沙">长沙</option><option value="杭州">杭州</option></select></label>
+            <label class="filter-sheet-field"><span>记录类型</span><select id="sheet-type"><option value="all">全部类型</option><option value="cutoff">截止</option><option value="now">此刻</option><option value="start">开始</option><option value="legacy">历史原稿</option></select></label>
+            <div class="filter-sheet-actions">
+              <button type="button" class="text-button" id="sheet-clear" disabled>清除筛选</button>
+              <button type="button" class="primary-button" id="sheet-apply">查看 23 天</button>
+            </div>
+          </div>
+        </dialog>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const DATA = {
+      2026: {
+        '01': [
+          { d: 6, n: 3, mode: 'cutoff', s: '整理书桌，把去年的票根收进盒子。' },
+          { d: 19, n: 2, mode: 'now', s: '窗边的光落在冷掉的茶上。', t: '16:40' }
+        ],
+        '03': [
+          { d: 9, n: 4, mode: 'cutoff', s: '读完《刀锋》，抄下关于生活的那一段。' },
+          { d: 21, n: 1, mode: 'now', s: '出门散步，玉兰已经开了。' },
+          { d: 30, n: 7, mode: 'cutoff', s: '收拾换季衣物，回复几封拖了很久的邮件。' }
+        ],
+        '05': [
+          { d: 12, n: 2, mode: 'start', s: '开始整理夏天的计划。' }
+        ],
+        '06': [
+          { d: 8, n: 4, mode: 'cutoff', s: '赶完周报，和朋友吃了顿晚饭。' },
+          { d: 17, n: 2, mode: 'now', s: '雨下得很大，在窗边听了一会儿。' }
+        ],
+        '08': [
+          { d: 3, n: 1, mode: 'cutoff', s: '把房间彻底打扫了一遍。' }
+        ],
+        '09': [
+          { d: 15, n: 3, mode: 'cutoff', s: '重新捡起跑步，沿着河堤走了四十分钟。' },
+          { d: 16, n: 2, mode: 'now', s: '早起，煮了一壶茶。', t: '07:20' }
+        ],
+        '10': [
+          { d: 2, n: 4, mode: 'cutoff', s: '回了一趟老家，陪父母吃了午饭。' },
+          { d: 11, n: 2, mode: 'now', s: '读完一本闲书，什么都没做。' },
+          { d: 24, n: 3, mode: 'cutoff', s: '整理上个月的笔记。' }
+        ],
+        '11': [
+          { d: 5, n: 3, mode: 'cutoff', s: '把一直想做的事写进了本子。' },
+          { d: 19, n: 1, mode: 'now', s: '下班路上买了束花。' },
+          { d: 20, n: 4, mode: 'cutoff', s: '打扫厨房，扔掉了过期的调料。' },
+          { d: 28, n: 3, mode: 'start', s: '开始准备年末的总结。' }
+        ],
+        '12': [
+          { d: 3, n: 2, mode: 'cutoff', s: '称了体重，决定从明天开始好好吃饭。' },
+          { d: 12, n: 4, mode: 'cutoff', s: '和朋友吃了火锅，聊到很晚。' },
+          { d: 18, n: 3, mode: 'now', s: '阳光很好，泡了壶茶，把被子晒得暖烘烘的。', t: '15:07' },
+          { d: 24, n: 1, mode: 'legacy', legacy: true, s: '一年将尽，泡一壶茶，感谢那个没有放弃的自己。' },
+          { d: 26, n: 6, mode: 'cutoff', s: '在外面的细节，当场记下。', t: '20:12' }
+        ]
+      },
+      2025: {
+        '02': [{ d: 14, n: 2, mode: 'now', s: '下雪了，和家里人一起包了饺子。' }],
+        '06': [{ d: 1, n: 4, mode: 'cutoff', s: '儿童节，给自己买了一支冰淇淋。' }],
+        '10': [{ d: 19, n: 3, mode: 'cutoff', s: '秋天第一次穿了外套。' }],
+        '11': [{ d: 8, n: 1, mode: 'now', s: '把去年的照片翻了一遍。' }],
+        '12': [{ d: 31, n: 2, mode: 'cutoff', s: '在笔记本的最后一页写下：明年见。' }]
+      }
+    };
+
+    const MONTHS = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+    const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    const MODE_LABEL = { cutoff: '截止', now: '此刻', start: '开始' };
+    const TODAY = '2026-12-26';
+    const params = new URLSearchParams(location.search);
+    const EMPTY = params.get('empty') === '1';
+    const MULTI = params.get('years') === '2';
+    const ACTIVE_YEARS = EMPTY ? [] : (MULTI ? [2026, 2025] : [2026]);
+
+    let openMonth = null;
+    let closedYears = new Set();
+    let query = '';
+    let heatYear = 2026;
+    let filter = { year: 'all', place: 'all', type: 'all' };
+
+    const $ = (selector) => document.querySelector(selector);
+    const esc = (value) => String(value).replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[char]));
+    const pad = (value) => String(value).padStart(2, '0');
+
+    function monthDays(year, month) {
+      const start = Date.UTC(year, month - 1, 1);
+      const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      return (DATA[year] && DATA[year][pad(month)]) || [];
+    }
+    function monthStats(year, month) {
+      const days = monthDays(year, month);
+      return { days: days.length, blocks: days.reduce((sum, day) => sum + day.n, 0) };
+    }
+    function weekdayOf(year, month, day) {
+      return WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+    }
+    function levelFor(count) {
+      if (count <= 0) return 0;
+      if (count <= 2) return 1;
+      if (count <= 4) return 2;
+      if (count <= 7) return 3;
+      return 4;
+    }
+    function icon(id, className) {
+      return '<svg' + (className ? ' class="' + className + '"' : '') + ' aria-hidden="true"><use href="#' + id + '"/></svg>';
+    }
+    function flatDays() {
+      const list = [];
+      for (const year of ACTIVE_YEARS) {
+        for (let month = 1; month <= 12; month += 1) {
+          for (const entry of monthDays(year, month)) {
+            list.push({ year, month, day: entry.d, ...entry, key: year + '-' + pad(month) + '-' + pad(entry.d) });
+          }
+        }
+      }
+      return list;
+    }
+    const allDays = flatDays();
+    const earliestDay = allDays.length ? allDays.map((day) => day.key).sort()[0] : null;
+
+    function renderHero() {
+      if (EMPTY) {
+        $('#review-hero-title').textContent = '第一页，还在等你。';
+        $('#review-hero-desc').textContent = '当你在「落笔」里记下第一条，这里会留下那一天的入口。';
+        $('.shuffle-button').hidden = true;
+        $('#filter-year-label').hidden = true;
+        $('#filter-place').parentElement.hidden = true;
+        $('#filter-type').parentElement.hidden = true;
+        $('#open-filters').hidden = true;
+      } else {
+        $('#review-hero-title').textContent = '已经写下了 ' + allDays.length + ' 天的生活。';
+        $('#review-hero-desc').textContent = '这里没有效率分数，也不替你计算花了多少时间。只有当时写下的事实，和当时的你。';
+        $('#open-filters').hidden = false;
+      }
+    }
+
+    function calendarFor(year) {
+      const cells = [];
+      const labels = [];
+      let weekCount = 0;
+      let lastLabelWeek = -1;
+      const dayMs = 86400000;
+      for (let month = 1; month <= 12; month += 1) {
+        const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        for (let date = 1; date <= daysInMonth; date += 1) {
+          const timestamp = Date.UTC(year, month - 1, date);
+          const weekday = (new Date(timestamp).getUTCDay() + 6) % 7;
+          const dayOfYear = Math.floor((timestamp - Date.UTC(year, 0, 1)) / dayMs);
+          const firstWeekday = (new Date(Date.UTC(year, 0, 1)).getUTCDay() + 6) % 7;
+          const week = Math.floor((dayOfYear + firstWeekday) / 7);
+          cells.push({ dayKey: year + '-' + pad(month) + '-' + pad(date), week, weekday });
+          weekCount = Math.max(weekCount, week + 1);
+          if (date === 1 && week !== lastLabelWeek) { labels.push({ month, week }); lastLabelWeek = week; }
+        }
+      }
+      return { cells, labels, weekCount };
+    }
+
+    function renderHeatmap(year) {
+      heatYear = year;
+      const calendar = calendarFor(year);
+      const counts = new Map(allDays.map((day) => [day.key, day.n]));
+      const yearDays = allDays.filter((day) => day.year === year);
+      const recorded = yearDays.length;
+      const blocks = yearDays.reduce((sum, day) => sum + day.n, 0);
+      let summary = '<strong>' + recorded + ' 天</strong><span>' + blocks + ' 个时间块</span>';
+      if (MULTI) {
+        summary += '<label class="activity-year"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">年份</span><select id="heat-year" aria-label="年份">' + ACTIVE_YEARS.map((value) => '<option value="' + value + '"' + (value === year ? ' selected' : '') + '>' + value + ' 年</option>').join('') + '</select></label>';
+      }
+      $('#activity-summary').innerHTML = summary;
+      const select = $('#heat-year');
+      if (select) select.addEventListener('change', (event) => renderHeatmap(Number(event.target.value)));
+
+      const months = calendar.labels.map((label) => '<span style="grid-column-start:' + (label.week + 1) + '">' + label.month + '月</span>').join('');
+      const weekdays = ['一', '', '三', '', '五', '', '日'].map((label) => '<span>' + label + '</span>').join('');
+      const cells = calendar.cells.map((cell) => {
+        const count = counts.get(cell.dayKey) || 0;
+        const outside = !earliestDay || cell.dayKey < earliestDay || cell.dayKey > TODAY;
+        const level = levelFor(count);
+        const label = cell.dayKey + '，' + (count ? '留下 ' + count + ' 个时间块' : '没有留下记录');
+        return '<button type="button" class="heatmap-cell level-' + level + (outside ? ' is-outside' : '') + '"' +
+          ' style="grid-column:' + (cell.week + 1) + ';grid-row:' + (cell.weekday + 1) + '"' +
+          (outside ? ' disabled' : '') + ' title="' + cell.dayKey + ' · ' + label + '" aria-label="' + label + '"></button>';
+      }).join('');
+      $('#heatmap-canvas').innerHTML =
+        '<div class="heatmap-months" style="margin-left:27px;grid-template-columns:repeat(' + calendar.weekCount + ',var(--heat-size))">' + months + '</div>' +
+        '<div class="heatmap-body"><div class="heatmap-weekdays">' + weekdays + '</div>' +
+        '<div class="heatmap-grid" style="grid-template-columns:repeat(' + calendar.weekCount + ',var(--heat-size));grid-template-rows:repeat(7,var(--heat-size))">' + cells + '</div></div>';
+
+      const startsLater = Boolean(earliestDay && earliestDay > year + '-01-01');
+      $('#activity-hint').textContent = startsLater && year === 2026
+        ? '记录从 ' + earliestDay + ' 开始，之前的浅格不是漏记。'
+        : '点击有颜色的格子，回到那一天。';
+      // A phone cannot show 53 weeks at once: start at the most recent weeks.
+      const scroller = $('.heatmap-scroll');
+      scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth;
+    }
+
+    function dayCardHtml(year, month, entry) {
+      const legacy = Boolean(entry.legacy);
+      const meta = legacy ? entry.n + ' 个时间块 · 历史原稿' : entry.n + ' 笔记录';
+      const cls = legacy ? 'legacy' : entry.mode;
+      return '<button type="button" class="day-card">' +
+        '<span class="day-card-date day-card-date-' + cls + '"><strong>' + pad(entry.d) + '</strong><small>' + weekdayOf(year, month, entry.d) + '</small></span>' +
+        '<span class="day-card-copy"><span class="day-card-meta">' + meta + '</span><span class="day-card-snippet">' + esc(entry.s) + '</span></span>' +
+        icon('i-arrow-up-right', 'day-card-arrow') + '</button>';
+    }
+
+    function monthTileHtml(year, month) {
+      const stats = monthStats(year, month);
+      const key = year + '-' + pad(month);
+      if (!stats.days) {
+        return '<button type="button" class="month-card is-empty" disabled aria-label="' + year + '年' + month + '月，还没有记录">' +
+          '<span class="month-card-date"><strong>' + month + '</strong><small>月</small></span>' +
+          '<span class="month-card-meta">还没有记录</span></button>';
+      }
+      const selected = openMonth === key;
+      return '<button type="button" class="month-card' + (selected ? ' is-selected' : '') + '" aria-expanded="' + selected + '" aria-controls="month-days-' + key + '" data-month="' + key + '">' +
+        '<span class="month-card-date"><strong>' + month + '</strong><small>月</small></span>' +
+        '<span class="month-card-meta"><span>' + stats.days + ' 天</span><span class="month-card-blocks">' + stats.blocks + ' 个时间块</span></span>' +
+        icon('i-chevron-down', 'month-card-chevron') + '</button>';
+    }
+
+    function monthPanelHtml(year, month) {
+      const key = year + '-' + pad(month);
+      const entries = monthDays(year, month);
+      if (!entries.length) return '';
+      const sorted = [...entries].sort((a, b) => b.d - a.d);
+      return '<div class="month-days-panel is-open" id="month-days-' + key + '"><div class="month-days-inner">' +
+        '<div class="month-days-heading"><strong>' + year + '年' + month + '月</strong><span>' + entries.length + ' 天的日卡</span></div>' +
+        '<div class="day-card-grid">' + sorted.map((entry) => dayCardHtml(year, month, entry)).join('') + '</div>' +
+        '</div></div>';
+    }
+
+    function archiveHtml() {
+      if (EMPTY) {
+        return '<div class="plain-empty review-empty">' + icon('i-book', 'empty-icon') + '<p>这里的每一页，都从一次诚实的落笔开始。</p></div>';
+      }
+      const years = MULTI ? [2026, 2025] : [2026];
+      if (!MULTI) {
+        let html = '<div class="archive"><div class="month-grid">';
+        for (let month = 1; month <= 12; month += 1) html += monthTileHtml(2026, month);
+        html += '</div>';
+        if (openMonth && openMonth.startsWith('2026-')) html += monthPanelHtml(2026, Number(openMonth.slice(5)));
+        return html + '</div>';
+      }
+      return '<div class="archive">' + years.map((year) => {
+        const collapsed = closedYears.has(year);
+        const monthsWithData = [];
+        let blocks = 0;
+        let days = 0;
+        for (let month = 1; month <= 12; month += 1) {
+          const stats = monthStats(year, month);
+          if (stats.days) { monthsWithData.push(month); days += stats.days; blocks += stats.blocks; }
+        }
+        let html = '<section class="year-group"><button type="button" class="year-card" aria-expanded="' + (!collapsed) + '" aria-controls="year-months-' + year + '" data-year="' + year + '">' +
+          '<span class="year-card-date"><strong>' + year + '</strong><small>年</small></span>' +
+          '<span class="year-card-copy"><strong>' + monthsWithData.length + ' 个月份</strong><small>' + days + ' 天 · ' + blocks + ' 个时间块</small></span>' +
+          '<span class="archive-card-action">' + (collapsed ? '展开年份' : '收起年份') + '</span>' + icon('i-chevron-down', 'archive-chevron') + '</button>';
+        if (!collapsed) {
+          html += '<div class="year-months" id="year-months-' + year + '"><div class="month-grid">';
+          for (let month = 1; month <= 12; month += 1) html += monthTileHtml(year, month);
+          html += '</div>';
+          if (openMonth && openMonth.startsWith(year + '-')) html += monthPanelHtml(year, Number(openMonth.slice(5)));
+          html += '</div>';
+        }
+        return html + '</section>';
+      }).join('') + '</div>';
+    }
+
+    function highlight(text, needle) {
+      const safe = esc(text);
+      if (!needle) return safe;
+      return safe.split(esc(needle)).join('<mark>' + esc(needle) + '</mark>');
+    }
+
+    function searchHtml() {
+      const needle = query.trim();
+      const matches = allDays.filter((day) => day.s.includes(needle)).sort((a, b) => b.key.localeCompare(a.key));
+      let html = '<section class="search-results" aria-live="polite"><div class="section-heading"><h2>搜到 ' + matches.length + ' 处记录与原稿</h2><span>关键词「' + esc(needle) + '」</span></div>';
+      if (!matches.length) {
+        return html + '<div class="plain-empty">' + icon('i-search', 'empty-icon') + '<p>想不起原话也没关系，换一个更短、更具体的词试试。</p></div></section>';
+      }
+      html += '<div class="search-result-list">' + matches.map((day) => {
+        const date = day.month + '月' + day.d + '日';
+        const label = day.legacy ? date + ' · 历史原稿' : date + ' · ' + (day.t || '20:12') + ' ' + MODE_LABEL[day.mode];
+        return '<button type="button" class="search-result-card' + (day.legacy ? ' is-legacy' : '') + '">' +
+          '<span class="search-result-date mode-text-' + day.mode + '">' + label + '</span>' +
+          '<span class="search-result-text">' + highlight(day.s, needle) + '</span>' + icon('i-arrow-up-right') + '</button>';
+      }).join('') + '</div></section>';
+      return html;
+    }
+
+    function renderMain() {
+      const main = $('#review-main');
+      if (query.trim()) { main.innerHTML = searchHtml(); return; }
+      main.innerHTML = archiveHtml();
+    }
+
+    function render() {
+      renderHero();
+      if (!EMPTY) {
+        $('#activity-card').hidden = false;
+        renderHeatmap(heatYear);
+      } else {
+        $('#activity-card').hidden = true;
+      }
+      renderMain();
+      $('#search-clear').hidden = !query;
+    }
+
+    // initial option lists
+    const yearOptions = ACTIVE_YEARS.length > 1
+      ? '<option value="all">全部年份</option>' + ACTIVE_YEARS.map((year) => '<option value="' + year + '">' + year + ' 年</option>').join('')
+      : '<option value="all">全部年份</option><option value="2026">2026 年</option>';
+    $('#filter-year').innerHTML = yearOptions;
+    $('#sheet-year').innerHTML = yearOptions;
+    if (ACTIVE_YEARS.length <= 1) { $('#filter-year-label').hidden = true; }
+
+    $('#preview-search').addEventListener('input', (event) => { query = event.target.value; renderMain(); $('#search-clear').hidden = !query; });
+    $('#search-clear').addEventListener('click', () => { query = ''; $('#preview-search').value = ''; renderMain(); $('#search-clear').hidden = true; $('#preview-search').focus(); });
+
+    document.addEventListener('click', (event) => {
+      const monthButton = event.target.closest('.month-card');
+      if (monthButton && !monthButton.disabled) {
+        const key = monthButton.getAttribute('data-month');
+        openMonth = openMonth === key ? null : key;
+        renderMain();
+        return;
+      }
+      const yearButton = event.target.closest('.year-card');
+      if (yearButton) {
+        const year = Number(yearButton.getAttribute('data-year'));
+        if (closedYears.has(year)) closedYears.delete(year); else closedYears.add(year);
+        renderMain();
+      }
+    });
+
+    const dialog = $('#review-filter-sheet');
+    $('#open-filters').addEventListener('click', () => dialog.showModal());
+    $('#close-filters').addEventListener('click', () => dialog.close());
+    $('#sheet-apply').addEventListener('click', () => dialog.close());
+    const sheetSelects = [$('#sheet-year'), $('#sheet-place'), $('#sheet-type')];
+    function syncSheetState() {
+      const active = sheetSelects.filter((select) => select.value !== 'all').length;
+      $('#sheet-clear').disabled = active === 0;
+      $('#filter-count').hidden = active === 0;
+      $('#active-filters').hidden = active === 0;
+      $('#filter-count').textContent = String(active);
+    }
+    sheetSelects.forEach((select) => select.addEventListener('change', syncSheetState));
+    $('#sheet-clear').addEventListener('click', () => {
+      sheetSelects.forEach((select) => { select.value = 'all'; });
+      syncSheetState();
+    });
+    dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+
+    render();
+  </script>
+</body>
+</html>

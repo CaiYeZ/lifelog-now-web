@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>此刻 · 落笔页静态预览</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --ink: #202122;
+      --ink-soft: #46494a;
+      --muted: #626668;
+      --faint: #606568;
+      --line: #e7e8e9;
+      --line-soft: #f2f2f3;
+      --line-strong: #d6d8d9;
+      --moss: #9b3e28;
+      --moss-dark: #803019;
+      --moss-soft: #f5e1d7;
+      --rest-green: #3f775d;
+      --rest-green-soft: #e9f2ed;
+      --terracotta: #9b3e28;
+      --terracotta-soft: #f5e1d7;
+      --ochre: #7f551b;
+      --ochre-soft: #f4e8ce;
+      --sidebar: #fbfbfb;
+      --font-ui: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; min-width: 320px; min-height: 100%; color: var(--ink); background: var(--bg); font-family: var(--font-ui); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+    button, input, textarea, select { font: inherit; }
+    button { color: inherit; }
+    svg { flex: 0 0 auto; }
+
+    .app { display: flex; min-height: 100vh; }
+
+    /* ---------- quiet sidebar (same shell as today-preview.html) ---------- */
+    .sidebar { position: sticky; top: 0; display: flex; width: 226px; height: 100vh; flex: 0 0 226px; flex-direction: column; padding: 28px 16px 22px; border-right: 1px solid var(--line); background: var(--sidebar); }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 6px; }
+    .seal { display: grid; width: 40px; height: 40px; flex: 0 0 40px; place-items: center; border-radius: 11px 11px 11px 4px; color: #fff9ef; background: linear-gradient(145deg, #b55539, #963e28); box-shadow: 0 4px 10px rgba(100, 44, 24, 0.16), inset 0 1px rgba(255, 255, 255, 0.2); font-family: "KaiTi", "STKaiti", var(--font-serif); font-size: 25px; line-height: 1; }
+    .brand-copy { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+    .brand-name { font-family: var(--font-serif); font-size: 23px; font-weight: 600; letter-spacing: 0.12em; line-height: 1.15; }
+    .brand-wordmark { color: var(--muted); font-size: 9px; font-weight: 600; letter-spacing: 0.2em; }
+    .brand-tagline { margin-top: 4px; color: var(--muted); font-size: 11px; letter-spacing: 0.02em; white-space: nowrap; }
+    .nav { display: flex; flex-direction: column; gap: 3px; margin-top: 35px; }
+    .nav-item { display: flex; width: 100%; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid transparent; border-radius: 9px; color: var(--ink-soft); background: transparent; text-align: left; cursor: pointer; }
+    .nav-item svg { width: 17px; height: 17px; flex: 0 0 17px; stroke-width: 1.75; }
+    .nav-item .nav-label { display: flex; flex-direction: column; gap: 1px; font-size: 13px; font-weight: 500; line-height: 1.35; }
+    .nav-item small { color: var(--muted); font-size: 10.5px; font-weight: 400; }
+    .nav-item:hover { background: #f4f4f4; }
+    .nav-item.is-active { color: #171819; background: #f0f0f0; font-weight: 600; }
+    .nav-item.is-active small { color: #777b7c; }
+    .nav-item.is-active svg { color: var(--moss); }
+    .sidebar-bottom { margin-top: auto; }
+    .sync-box { display: flex; align-items: center; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #f8f9f8; }
+    .sync-icon { display: grid; width: 31px; height: 31px; flex: 0 0 31px; place-items: center; border-radius: 8px; color: var(--moss); background: #e9f1eb; }
+    .sync-icon svg { width: 16px; height: 16px; }
+    .sync-copy { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+    .sync-copy strong { color: var(--ink-soft); font-size: 11.5px; font-weight: 600; }
+    .sync-copy small { color: var(--muted); font-size: 10.5px; }
+    .sidebar-motto { margin: 18px 8px 0; color: var(--muted); font-family: var(--font-serif); font-size: 10.5px; line-height: 1.8; }
+
+    /* ---------- the shared page heading ---------- */
+    .main { min-width: 0; flex: 1; padding: 31px 48px 72px; }
+    .page { width: 100%; max-width: 1500px; margin: 0 auto; }
+    .view-heading { display: block; margin: 0 0 24px; }
+    .eyebrow { color: var(--terracotta); font-size: 12px; font-weight: 700; letter-spacing: 0.2em; line-height: 1.2; }
+    .view-heading h1 { margin: 7px 0 0; font-family: var(--font-serif); font-size: clamp(32px, 2.7vw, 38px); font-weight: 600; letter-spacing: -0.02em; line-height: 1.22; }
+    .view-heading > p { max-width: none; margin: 6px 0 5px; color: var(--muted); font-family: var(--font-serif); font-size: 13px; line-height: 1.7; }
+
+    /* ---------- two columns align their heading row and sheet row ---------- */
+    .capture-view { display: grid; width: 100%; max-width: 1500px; margin: 0 auto; grid-template-columns: minmax(0, 720px) minmax(340px, 1fr); column-gap: 40px; align-items: start; }
+    .composer-column { min-width: 0; }
+    .composer-card {
+      padding: 30px 32px 28px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: #fff;
+      box-shadow: 0 1px 2px rgba(20, 20, 20, 0.022), 0 14px 36px rgba(20, 20, 20, 0.038);
+    }
+
+    .composer-clock-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+    .clock-kicker { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; }
+    .big-clock { margin-top: -2px; color: var(--ink); font-family: var(--font-ui); font-size: clamp(56px, 5.1vw, 76px); font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: -0.045em; line-height: 1.06; }
+    .big-clock small { margin-left: 8px; color: var(--muted); font-size: 17px; font-weight: 600; letter-spacing: 0.02em; }
+
+    .day-stamp { display: flex; max-width: 240px; flex-direction: column; align-items: flex-end; gap: 7px; padding-top: 8px; color: var(--muted); font-family: var(--font-ui); font-size: 12px; line-height: 1.5; text-align: right; }
+    .day-stamp-date { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-soft); background: #fff; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+    .day-stamp-date svg { width: 13px; height: 13px; color: var(--moss); }
+    .day-stamp small { color: var(--muted); font-size: 12px; }
+
+    .mode-tabs { display: grid; margin: 20px 0 22px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: #fafafa; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+    .mode-tab { display: flex; min-width: 0; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; color: var(--ink-soft); background: transparent; text-align: left; cursor: pointer; transition: background 150ms ease, border-color 150ms ease, color 150ms ease; }
+    .mode-tab:hover { background: #f2f3f2; }
+    .mode-tab strong { font-family: var(--font-ui); font-size: 15.5px; font-weight: 600; letter-spacing: 0; }
+    .mode-tab small { overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+    .mode-tab-cutoff.is-active { border-color: rgba(155, 62, 40, 0.22); color: var(--terracotta); background: var(--terracotta-soft); }
+    .mode-tab-now.is-active { border-color: rgba(63, 119, 93, 0.28); color: var(--rest-green); background: var(--rest-green-soft); }
+    .mode-tab-start.is-active { border-color: rgba(127, 85, 27, 0.22); color: var(--ochre); background: var(--ochre-soft); }
+    .mode-tab.is-active small { color: inherit; opacity: 1; }
+
+    .field-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; color: var(--ink-soft); font-family: var(--font-ui); font-size: 13px; font-weight: 600; letter-spacing: 0; }
+    .field-label small { color: var(--muted); font-family: var(--font-ui); font-size: 12px; font-weight: 400; letter-spacing: 0; }
+    .field-label-tools { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px 6px; }
+    .inline-tool-button, .shopping-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-soft); background: #fff; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .inline-tool-button svg, .shopping-toggle svg { width: 13px; height: 13px; }
+    .inline-tool-button:hover, .shopping-toggle:hover, .shopping-toggle.is-open, .inline-tool-button.is-open { border-color: var(--line-strong); color: var(--ink); background: #f7f8f7; }
+    .quick-tool-count { display: inline-grid; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; place-items: center; color: var(--moss); background: var(--moss-soft); font-size: 12px; font-weight: 700; line-height: 1; }
+
+    .items-input { display: block; width: 100%; min-height: 178px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: #fafafa; font-size: 15px; line-height: 1.8; resize: vertical; transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease; }
+    .items-input::placeholder { color: var(--muted); opacity: 1; }
+    .items-input:focus { border-color: rgba(155, 62, 40, 0.5); outline: none; background: #fff; box-shadow: 0 0 0 3px rgba(155, 62, 40, 0.08); }
+
+    .background-field { margin-top: 15px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fafafa; }
+    .background-kind-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+    .background-kind-tab { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 4px 9px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); background: transparent; font-size: 12px; cursor: pointer; }
+    .background-kind-tab svg { width: 13px; height: 13px; }
+    .background-kind-tab:hover { background: #f1f2f1; }
+    .background-kind-tab.is-selected { border-color: rgba(155, 62, 40, 0.26); color: var(--moss); background: #fff; }
+    .background-field-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 8px; }
+    .background-icon { display: grid; width: 22px; height: 22px; flex: 0 0 22px; place-items: center; border-radius: 7px; color: var(--ink-soft); background: var(--line-soft); }
+    .background-icon svg { width: 14px; height: 14px; }
+    .background-field-heading label { color: var(--ink); font-family: var(--font-ui); font-size: 13px; font-weight: 600; }
+    .background-field-heading small { flex-basis: 100%; padding-left: 28px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+    .background-field input { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: #fff; font-size: 13px; line-height: 1.6; }
+    .background-field input::placeholder { color: var(--muted); opacity: 1; }
+    .background-field input:focus { border-color: rgba(155, 62, 40, 0.5); outline: none; box-shadow: 0 0 0 3px rgba(155, 62, 40, 0.08); }
+
+    .location-field-wrap { margin: 14px 0 13px; }
+    .location-row { display: flex; min-height: 44px; align-items: center; gap: 7px; margin: 0; padding: 0 7px 0 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); background: #fafafa; }
+    .location-row > svg:first-child { width: 16px; height: 16px; color: var(--moss); }
+    .location-row label { margin-right: 1px; color: var(--ink-soft); font-size: 12px; font-weight: 600; letter-spacing: 0; }
+    .location-row input { min-width: 0; flex: 1; padding: 3px 2px; border: 0; color: var(--ink); background: transparent; font-size: 13px; line-height: 1.5; }
+    .location-row input::placeholder { color: var(--muted); opacity: 1; }
+    .location-row input:focus { outline: none; }
+    .location-row:focus-within { border-color: rgba(155, 62, 40, 0.5); background: #fff; box-shadow: 0 0 0 3px rgba(155, 62, 40, 0.08); }
+    .location-clear { display: inline-grid; width: 26px; height: 26px; flex: 0 0 26px; padding: 0; border: 0; border-radius: 50%; place-items: center; color: var(--muted); background: transparent; cursor: pointer; }
+    .location-clear svg { width: 13px; height: 13px; }
+
+    .note-wrap { position: relative; padding: 9px 12px 7px 34px; border: 1px solid var(--line); border-radius: 12px; background: #fafafa; transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease; }
+    .quote-mark { position: absolute; top: 5px; left: 12px; color: #bcc4c0; font-family: Georgia, serif; font-size: 30px; line-height: 1; }
+    .note-wrap textarea { display: block; width: 100%; min-height: 50px; padding: 0; border: 0; border-radius: 0; outline: 0; color: var(--ink-soft); background: transparent; font-family: var(--font-ui); font-size: 14px; line-height: 1.8; resize: vertical; }
+    .note-wrap textarea::placeholder { color: var(--muted); opacity: 1; }
+    .note-wrap:focus-within { border-color: rgba(155, 62, 40, 0.5); background: #fff; box-shadow: 0 0 0 3px rgba(155, 62, 40, 0.08); }
+
+    .composer-submit-row { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 19px; }
+    .submit-hint { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+    kbd { display: inline-block; min-width: 20px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); background: #fafafa; font-family: var(--font-ui); font-size: 12px; text-align: center; }
+    .draft-saved-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+    .draft-saved-hint::before { width: 4px; height: 4px; border-radius: 50%; background: var(--moss); content: ""; }
+    .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 13px 20px; border: 1px solid var(--moss); border-radius: 10px; color: #fff; background: var(--moss); box-shadow: none; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; cursor: pointer; }
+    .primary-button svg { width: 19px; height: 19px; }
+    .primary-button:hover { border-color: var(--moss-dark); background: var(--moss-dark); }
+    .primary-button:disabled { cursor: not-allowed; opacity: 0.65; }
+
+    /* ---------- the live preview sheet ---------- */
+    .draft-preview-column { min-width: 0; }
+    .draft-preview-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 2px; }
+    .draft-preview-head h2 { margin: 0; color: var(--ink); font-family: var(--font-ui); font-size: 24px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
+    .draft-preview-status { display: inline-flex; align-items: center; gap: 5px; padding-bottom: 3px; color: var(--moss); font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .draft-preview-status > span { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--moss); }
+    .draft-preview-intro { margin: 4px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+    .draft-paper { display: flex; min-height: 220px; flex-direction: column; padding: 24px 24px 26px; border: 1px solid var(--line); border-radius: 20px; background: #fff; box-shadow: 0 1px 2px rgba(20, 20, 20, 0.022), 0 14px 36px rgba(20, 20, 20, 0.038); }
+    .draft-paper-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .draft-paper-when { display: inline-flex; align-items: center; gap: 8px; }
+    .draft-time { color: var(--ink); font-family: var(--font-ui); font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.12; }
+    .mode-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 5px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; line-height: 1.5; }
+    .mode-badge-cutoff { color: var(--terracotta); background: var(--terracotta-soft); }
+    .mode-badge-now { color: var(--rest-green); background: var(--rest-green-soft); }
+    .mode-badge-start { color: var(--ochre); background: var(--ochre-soft); }
+    .draft-location { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .draft-location svg { width: 13px; height: 13px; }
+    .draft-date { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .draft-content { margin-top: 16px; }
+    .draft-items { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: 15.5px; line-height: 1.75; }
+    .draft-items li + li { margin-top: 1px; }
+    .draft-items li::marker { color: var(--terracotta); }
+    .inline-link { color: var(--moss); text-decoration: underline; text-decoration-color: rgba(155, 62, 40, 0.35); text-underline-offset: 2px; }
+    .draft-note { margin: 14px 0 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); color: var(--ink-soft); font-size: 15px; line-height: 1.75; white-space: pre-wrap; }
+    .draft-empty { display: flex; min-height: 140px; flex: 1; align-items: center; justify-content: center; flex-direction: column; gap: 4px; margin-top: 18px; padding: 18px; border: 1px dashed var(--line-strong); border-radius: 10px; color: var(--muted); text-align: center; }
+    .draft-empty p { margin: 0; color: var(--ink-soft); font-size: 14px; font-weight: 500; }
+    .draft-empty span { font-size: 12px; line-height: 1.6; }
+    .draft-preview-foot { margin: 12px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+
+    @media (min-width: 901px) {
+      .capture-view { grid-template-rows: auto auto; row-gap: 0; align-items: stretch; }
+      .composer-column, .draft-preview-column { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; align-self: stretch; min-width: 0; }
+      .composer-column { grid-column: 1; }
+      .draft-preview-column { grid-column: 2; position: sticky; top: 24px; }
+      .composer-column > .capture-heading { grid-row: 1; }
+      .composer-column > .composer-card { grid-row: 2; align-self: start; }
+      .draft-preview-heading { grid-row: 1; align-self: start; }
+      .draft-preview-body { display: flex; flex-direction: column; grid-row: 2; min-width: 0; }
+      .draft-preview-body .draft-paper { flex: 1; }
+    }
+
+    @media (max-width: 1100px) {
+      .capture-view { grid-template-columns: minmax(0, 1fr) minmax(300px, 0.72fr); column-gap: 28px; }
+    }
+
+    @media (max-width: 900px) {
+      .sidebar { display: none; }
+      .main { padding: 24px 24px 54px; }
+      .capture-view { display: block; max-width: 760px; }
+      .draft-preview-column { margin-top: 28px; }
+      .composer-card { padding: 29px 28px 27px; border-radius: 16px; }
+      .draft-paper { border-radius: 16px; }
+      .draft-preview-head h2 { font-size: 22px; }
+    }
+
+    @media (max-width: 660px) {
+      .main { padding: 21px 16px 54px; }
+      .view-heading h1 { font-size: 29px; }
+      .view-heading > p { font-size: 12px; line-height: 1.8; margin-top: 8px; }
+      .capture-heading > p { display: none; }
+      .composer-card { padding: 20px 17px 16px; border-radius: 16px; }
+      .location-row { min-height: 44px; gap: 4px; padding: 0 4px 0 10px; }
+      .composer-clock-row { gap: 12px; }
+      .big-clock { font-size: 56px; }
+      .day-stamp { max-width: 154px; padding-top: 4px; }
+      .day-stamp-date { gap: 0; padding: 4px 8px; font-size: 12px; }
+      .day-stamp-date svg { display: none; }
+      .mode-tabs { margin: 16px 0 18px; }
+      .mode-tab { padding: 9px 8px; }
+      .mode-tab strong { font-size: 15px; }
+      .field-label { flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+      .items-input { min-height: 90px; padding: 12px 15px; font-size: 14px; }
+      .inline-tool-button, .shopping-toggle { min-height: 44px; }
+      .composer-submit-row { align-items: stretch; flex-direction: column-reverse; gap: 8px; }
+      .submit-hint { gap: 0; text-align: center; white-space: nowrap; }
+      .primary-button { padding: 13px 15px; min-height: 48px; width: 100%; }
+      .draft-preview-head h2 { font-size: 20px; }
+      .draft-paper { padding: 18px 16px 20px; border-radius: 16px; }
+      .draft-time { font-size: 24px; }
+      .draft-items { font-size: 14px; }
+      .draft-note { font-size: 13.5px; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.5-8 12-8 12s-8-7.5-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+    <symbol id="i-calendar-days" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+    <symbol id="i-basket" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 11-1 9"/><path d="m19 11-4-7"/><path d="M2 11h20"/><path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4"/><path d="M4.5 15.5h15"/><path d="m5 11 4-7"/><circle cx="9" cy="11" r="1"/><circle cx="15" cy="11" r="1"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/><path d="M12 7v6"/><path d="M9 10h6"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-headphones" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
+    <symbol id="i-hourglass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar" aria-label="主导航">
+      <div class="brand">
+        <span class="seal">记</span>
+        <div class="brand-copy">
+          <span class="brand-name">此刻</span>
+          <span class="brand-wordmark">LIFELOG</span>
+          <span class="brand-tagline">日子经过，就留下痕迹</span>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-item is-active" type="button" aria-current="page"><svg aria-hidden="true"><use href="#i-pen"/></svg><span class="nav-label">落笔<small>写下此刻</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-calendar"/></svg><span class="nav-label">今日<small>一天的一页</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-book"/></svg><span class="nav-label">重读<small>和过去重逢</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-settings"/></svg><span class="nav-label">设置<small>同步与备份</small></span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sync-box">
+          <span class="sync-icon"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span>
+          <span class="sync-copy"><strong>设置同步</strong><small>先配置 Google Drive</small></span>
+        </div>
+        <p class="sidebar-motto">不用开始，<br/>只记下这一刻。</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="capture-view">
+        <section class="composer-column" aria-label="落笔">
+          <header class="view-heading capture-heading">
+            <div>
+              <span class="eyebrow" aria-hidden="true">NOW, WRITE IT DOWN</span>
+              <h1>此刻，写下来。</h1>
+            </div>
+            <p>不用组织过去，也不用猜开始。现在几点，就记几点。</p>
+          </header>
+
+          <div class="composer-card paper-card mode-now">
+            <div class="composer-clock-row">
+              <div>
+                <span class="clock-kicker">记录时刻</span>
+                <div class="big-clock">21:32<small>07</small></div>
+              </div>
+              <div class="day-stamp">
+                <span class="day-stamp-date"><svg aria-hidden="true"><use href="#i-calendar-days"/></svg><time>2026年12月26日 · 星期六</time></span>
+              </div>
+            </div>
+
+            <div class="mode-tabs" role="tablist" aria-label="时间记录方式">
+              <button class="mode-tab mode-tab-cutoff" type="button" role="tab" aria-selected="false"><strong>截止</strong><small>到这时做了什么</small></button>
+              <button class="mode-tab mode-tab-now is-active" type="button" role="tab" aria-selected="true"><strong>此刻</strong><small>现在正在做什么</small></button>
+              <button class="mode-tab mode-tab-start" type="button" role="tab" aria-selected="false"><strong>开始</strong><small>从这一分钟开始</small></button>
+            </div>
+
+            <form>
+              <div class="field-label field-label-wrap">
+                <label for="items-input">正在做的事</label>
+                <span class="field-label-tools">
+                  <small>一行一件，像在纸上写列表一样</small>
+                  <button type="button" class="shopping-toggle"><svg aria-hidden="true"><use href="#i-basket"/></svg>买一笔</button>
+                  <button type="button" class="inline-tool-button quick-toggle"><svg aria-hidden="true"><use href="#i-bookmark"/></svg>常写<span class="quick-tool-count">20</span></button>
+                  <button type="button" class="inline-tool-button"><svg aria-hidden="true"><use href="#i-link"/></svg>链接</button>
+                </span>
+              </div>
+              <textarea id="items-input" class="items-input" rows="4" wrap="off" placeholder="写下正在做的事，一行一件…">早餐
+[读](https://example.com)一篇文章</textarea>
+
+              <div class="background-field">
+                <div class="background-kind-tabs" role="group" aria-label="同时在等的类型">
+                  <button type="button" class="background-kind-tab is-selected"><svg aria-hidden="true"><use href="#i-headphones"/></svg>背景播放</button>
+                  <button type="button" class="background-kind-tab"><svg aria-hidden="true"><use href="#i-hourglass"/></svg>正在等待</button>
+                </div>
+                <div class="background-field-heading">
+                  <span class="background-icon"><svg aria-hidden="true"><use href="#i-headphones"/></svg></span>
+                  <label for="background-input">此刻的背景</label>
+                  <small>看剧、听歌，作为陪伴记在这里，不当作主活动计时</small>
+                </div>
+                <input id="background-input" type="text" placeholder="比如：看《一起同过窗 2》" />
+              </div>
+
+              <div class="location-field-wrap">
+                <div class="location-row">
+                  <svg aria-hidden="true"><use href="#i-pin"/></svg>
+                  <label for="location-input">地点</label>
+                  <input id="location-input" type="text" value="株洲" placeholder="可选，例如：株洲" />
+                  <button type="button" class="location-clear" aria-label="清除地点"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+                </div>
+              </div>
+
+              <div class="field-label note-label">
+                <label for="note-input">心里的旁白</label>
+                <span class="field-label-tools">
+                  <small>可选 · 像与行动交错的那一句感想</small>
+                  <button type="button" class="inline-tool-button"><svg aria-hidden="true"><use href="#i-link"/></svg>链接</button>
+                </span>
+              </div>
+              <div class="note-wrap">
+                <span class="quote-mark" aria-hidden="true">“</span>
+                <textarea id="note-input" rows="2" placeholder="此刻想到的…">今天试试新的排版。</textarea>
+              </div>
+
+              <div class="composer-submit-row">
+                <span class="submit-hint">
+                  <span class="hotkey-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 也可记下</span>
+                  <span class="draft-saved-hint">草稿自动保留</span>
+                </span>
+                <button type="submit" class="primary-button"><span>记下这一笔 · 此刻</span><svg aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <aside class="draft-preview-column" aria-labelledby="draft-preview-heading">
+          <div class="draft-preview-heading">
+            <div class="draft-preview-head">
+              <h2 id="draft-preview-heading">成稿预览</h2>
+              <span class="draft-preview-status"><span aria-hidden="true"></span> 实时</span>
+            </div>
+            <p class="draft-preview-intro">左边写下什么，右边就排成最终读到的样子。</p>
+          </div>
+          <div class="draft-preview-body">
+            <article class="draft-paper paper-card mode-now" aria-label="当前草稿的成稿预览">
+              <header class="draft-paper-head">
+                <div class="draft-paper-when">
+                  <time class="draft-time">21:32</time>
+                  <span class="mode-badge mode-badge-now">此刻</span>
+                </div>
+                <span class="draft-location"><svg aria-hidden="true"><use href="#i-pin"/></svg> 株洲</span>
+              </header>
+              <p class="draft-date">2026年12月26日 · 星期六</p>
+              <div class="draft-content" id="draft-content">
+                <ul class="draft-items">
+                  <li>早餐</li>
+                  <li><a class="inline-link" href="#">读 一篇文章</a></li>
+                </ul>
+                <blockquote class="draft-note">今天试试新的排版。</blockquote>
+              </div>
+              <div class="draft-empty" id="draft-empty" hidden>
+                <p>还没有写下内容。</p>
+                <span>从左边开始写，这里会立刻出现成稿。</span>
+              </div>
+            </article>
+            <p class="draft-preview-foot">预览不会单独保存；点击左侧「记下这一笔」才会写入今日。</p>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // ?empty=1 — empty 截止 state: no items / note / background, preview has no entry yet.
+    const empty = new URLSearchParams(location.search).get('empty') === '1';
+    if (empty) {
+      document.querySelectorAll('.mode-tab').forEach((tab) => {
+        const active = tab.classList.contains('mode-tab-cutoff');
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.mode-tab strong').forEach((el) => { /* labels don't change */ });
+      document.querySelector('.composer-card').className = 'composer-card paper-card mode-cutoff';
+      document.querySelector('.field-label-wrap label').textContent = '已经发生的事';
+      const items = document.querySelector('#items-input');
+      items.value = '';
+      items.placeholder = '写下已经发生的事，一行一件…';
+      document.querySelector('#background-input').value = '';
+      document.querySelector('.background-field').hidden = true;
+      document.querySelector('#location-input').value = '';
+      document.querySelector('.location-clear').hidden = true;
+      document.querySelector('#note-input').value = '';
+      document.querySelector('.primary-button span').textContent = '记下这一笔 · 截止';
+      const badge = document.querySelector('.mode-badge');
+      badge.className = 'mode-badge mode-badge-cutoff';
+      badge.textContent = '截止';
+      document.querySelector('.draft-location').hidden = true;
+      document.querySelector('#draft-content').hidden = true;
+      document.querySelector('#draft-empty').hidden = false;
+      document.querySelector('.draft-paper').classList.add('is-empty');
+    }
+  </script>
+</body>
+</html>

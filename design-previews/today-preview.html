@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>此刻 · 今日页静态预览（赭棕主题）</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --ink: #1b1c1d;
+      --ink-soft: #46494a;
+      --muted: #7a7d7e;
+      --faint: #a4a7a8;
+      --line: #e9eaeb;
+      --line-soft: #f2f2f3;
+      --moss: #b35a42;
+      --moss-dark: #8f4633;
+      --moss-soft: #fbefea;
+      --terracotta: #b35a42;
+      --terracotta-soft: #fbefea;
+      --ochre: #b35a42;
+      --ochre-soft: #fbefea;
+      --sidebar: #fbfbfb;
+      --font-ui: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-serif: var(--font-ui);
+      --font-number: var(--font-ui);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100%;
+      color: var(--ink);
+      background: var(--bg);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    button { font: inherit; }
+
+    .app { display: flex; min-height: 100vh; }
+
+    /* ---------- quiet sidebar ---------- */
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      display: flex;
+      width: 226px;
+      height: 100vh;
+      flex: 0 0 226px;
+      flex-direction: column;
+      padding: 28px 16px 22px;
+      border-right: 1px solid var(--line);
+      background: var(--sidebar);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 0 6px;
+    }
+
+    .seal {
+      display: grid;
+      width: 40px;
+      height: 40px;
+      flex: 0 0 40px;
+      place-items: center;
+      border-radius: 11px 11px 11px 4px;
+      color: #fff9ef;
+      background: linear-gradient(145deg, #b55539, #963e28);
+      box-shadow: 0 4px 10px rgba(100, 44, 24, 0.16), inset 0 1px rgba(255, 255, 255, 0.2);
+      font-family: "KaiTi", "STKaiti", var(--font-serif);
+      font-size: 25px;
+      line-height: 1;
+    }
+
+    .brand-copy { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+    .brand-name { font-family: var(--font-serif); font-size: 23px; font-weight: 600; letter-spacing: 0.12em; line-height: 1.15; }
+    .brand-wordmark { color: var(--muted); font-size: 9px; font-weight: 600; letter-spacing: 0.2em; }
+    .brand-tagline { margin-top: 4px; color: var(--muted); font-size: 11px; letter-spacing: 0.02em; white-space: nowrap; }
+
+    .nav { display: flex; flex-direction: column; gap: 3px; margin-top: 35px; }
+
+    .nav-item {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 11px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      color: var(--ink-soft);
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .nav-item svg { width: 17px; height: 17px; flex: 0 0 17px; stroke-width: 1.75; }
+    .nav-item .nav-label { display: flex; flex-direction: column; gap: 1px; font-size: 13px; font-weight: 500; line-height: 1.35; }
+    .nav-item small { color: var(--muted); font-size: 10.5px; font-weight: 400; }
+    .nav-item:hover { background: #f4f4f4; }
+    .nav-item.is-active { color: #171819; background: #f0f0f0; font-weight: 600; }
+    .nav-item.is-active small { color: #777b7c; }
+    .nav-item.is-active svg { color: var(--moss); }
+
+    .sidebar-bottom { margin-top: auto; }
+
+    .sync-box {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #f8f9f8;
+    }
+
+    .sync-icon { display: grid; width: 31px; height: 31px; flex: 0 0 31px; place-items: center; border-radius: 8px; color: var(--moss); background: #fbefea; }
+    .sync-icon svg { width: 16px; height: 16px; }
+    .sync-copy { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
+    .sync-copy strong { color: var(--ink-soft); font-size: 11.5px; font-weight: 600; }
+    .sync-copy small { color: var(--muted); font-size: 10.5px; }
+    .sidebar-motto { margin: 18px 8px 0; color: var(--muted); font-family: var(--font-serif); font-size: 10.5px; line-height: 1.8; }
+
+    /* ---------- page heading ---------- */
+
+    .main { min-width: 0; flex: 1; padding: 31px 48px 72px; }
+    .page { width: 100%; max-width: 1120px; margin: 0 auto; }
+    .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; padding: 1px 3px 18px; }
+    .kicker { display: block; margin-bottom: 5px; color: var(--terracotta); font-size: 12px; font-weight: 700; letter-spacing: 0.2em; line-height: 1.2; }
+    h1 { margin: 0; font-family: var(--font-serif); font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
+    .ghost-button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-soft); background: #fff; font-size: 11.5px; cursor: pointer; }
+    .ghost-button:hover { border-color: #d6d8d8; background: #f8f8f8; }
+    .ghost-button svg { width: 14px; height: 14px; }
+
+    /* ---------- the day sheet ---------- */
+
+    .sheet { padding: 23px 30px 11px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: 0 1px 2px rgba(20, 20, 20, 0.022), 0 14px 36px rgba(20, 20, 20, 0.038); }
+    .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+    .day { display: flex; align-items: center; gap: 16px; min-width: 0; }
+    .day-number { flex: 0 0 auto; color: #202822; font-family: var(--font-number); font-size: 68px; font-weight: 600; letter-spacing: -0.055em; line-height: 0.9; }
+    .day-copy { display: flex; flex-direction: column; gap: 1px; padding-top: 1px; }
+    .month { color: var(--ink-soft); font-size: 13px; letter-spacing: 0.02em; line-height: 1.5; }
+    .weekday { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 19px; font-weight: 600; letter-spacing: 0; line-height: 1.45; }
+    .count { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+    .count-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #b35a42; }
+
+    .place-route { display: flex; align-items: center; gap: 7px; margin-top: 4px; color: #6f493b; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+    .place-route svg { width: 12px; height: 12px; color: #ac7964; }
+    .place-stop { display: inline-flex; align-items: center; gap: 4px; }
+    .route-arrow { display: block; width: 32px; height: 10px; flex: 0 0 32px; color: #cfb8aa; }
+    .route-arrow path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+    .day-nav { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; padding-top: 2px; }
+    .nav-arrow, .today-button { height: 34px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink-soft); cursor: pointer; }
+    .nav-arrow { display: grid; width: 34px; padding: 0; place-items: center; }
+    .nav-arrow svg { width: 15px; height: 15px; }
+    .nav-arrow:hover { border-color: #e3d1c6; background: #fdf9f6; color: var(--moss-dark); }
+    .today-button { padding: 0 12px; border-color: var(--line); color: #35393a; background: #fff; font-size: 11.5px; font-weight: 600; }
+    .today-button:hover { background: #f7f8f7; }
+
+    .period-group { display: block; }
+    .period { display: flex; align-items: center; gap: 13px; margin: 22px 0 1px; }
+    .period h2 { margin: 0; color: var(--ink); font-family: var(--font-serif); font-size: 17px; font-weight: 700; letter-spacing: 0.02em; line-height: 1.4; }
+    .period::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+
+    .entry { border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+    .period-group:last-child .entry:last-child { border-bottom: 0; }
+    .entry:last-child { border-bottom: 0; }
+
+    .entry-row {
+      display: grid;
+      width: 100%;
+      min-height: 56px;
+      grid-template-columns: 84px 60px minmax(0, 1fr) 21px;
+      align-items: center;
+      column-gap: 8px;
+      padding: 12px 2px;
+      border: 0;
+      border-radius: 8px;
+      color: inherit;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+
+    .entry-row:hover { background: #fffbf8; }
+    .entry.is-open .entry-row:hover { background: transparent; }
+    .entry-time { color: #1e2822; font-family: var(--font-number); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.025em; line-height: 1; }
+    .mode { display: inline-flex; width: fit-content; min-width: 43px; align-items: center; justify-content: center; padding: 3px 7px; border-radius: 5px; font-size: 11.5px; font-weight: 600; line-height: 1.35; letter-spacing: 0.02em; }
+    .mode-cutoff { color: var(--terracotta); background: var(--terracotta-soft); }
+    .mode-now { color: #4e9c78; background: #eef8f2; }
+    .mode-start { color: #897234; background: #f8f3e5; }
+    .summary-cell { display: flex; min-width: 0; align-items: center; gap: 8px; }
+    .summary { min-width: 0; overflow: hidden; color: #26332a; font-size: 16.5px; font-weight: 500; letter-spacing: 0.005em; line-height: 1.55; text-overflow: ellipsis; white-space: nowrap; }
+    .location { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; color: var(--muted); font-size: 11px; line-height: 1.6; white-space: nowrap; }
+    .location svg { width: 11px; height: 11px; }
+    .chevron { width: 16px; height: 16px; color: #a5ada5; transition: transform 160ms ease, color 160ms ease; }
+    .entry-row:hover .chevron { color: var(--moss); transform: translateX(1px); }
+
+    .entry.is-open { position: relative; margin: 8px -16px; padding: 0 16px 14px; border-bottom-color: transparent; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #e5eae7; }
+    .entry.is-open .entry-row { min-height: 0; padding-top: 14px; padding-bottom: 7px; }
+    .entry.is-open .summary { display: none; }
+    .entry.is-open .location { display: inline-flex; }
+    .entry.is-open .chevron { display: none; }
+    .entry:not(.is-open) .location { display: none; }
+
+    .detail { display: none; margin: 0; padding: 6px 0 3px; border-left: 0; animation: settle-in 150ms ease-out; }
+    .entry.is-open .detail { display: block; }
+    .detail-items { margin: 0; padding-left: 18px; color: #24362b; font-size: 15.5px; line-height: 1.75; }
+    .detail-items li::marker { color: #b35a42; }
+    .detail-note { margin: 13px 0 0; color: #31473a; font-family: var(--font-serif); font-size: 15px; line-height: 1.75; white-space: pre-wrap; }
+
+    .entry-menu { position: absolute; top: 11px; right: 43px; display: none; }
+    .entry.is-open .entry-menu { right: 16px; display: block; }
+    .entry-menu-button { display: grid; width: 30px; height: 28px; padding: 0 0 7px; border: 0; border-radius: 6px; place-items: center; color: #8a786f; background: transparent; font-size: 20px; font-weight: 700; letter-spacing: 2px; line-height: 1; cursor: pointer; }
+    .entry-menu-button:hover, .entry-menu-button[aria-expanded="true"] { color: #7b4532; background: transparent; }
+    .entry-menu-panel { position: absolute; top: 35px; right: 0; z-index: 4; display: flex; width: 152px; flex-direction: column; gap: 1px; padding: 6px; border: 1px solid #ead9d0; border-radius: 12px; background: #fffefb; box-shadow: 0 16px 34px rgba(103, 64, 46, 0.14), 0 3px 8px rgba(103, 64, 46, 0.07); animation: menu-in 120ms ease-out; }
+    .entry-menu-panel[hidden] { display: none; }
+    .entry-menu-panel button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 9px; border: 0; border-radius: 7px; color: #5b463c; background: transparent; font-size: 12.5px; text-align: left; cursor: pointer; }
+    .entry-menu-panel button:hover { background: #fbf1ec; }
+    .entry-menu-panel svg { width: 15px; height: 15px; flex: 0 0 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .entry-menu-panel .danger { color: #8f5d50; }
+    .entry-menu-panel .menu-count { min-width: 17px; margin-left: auto; padding: 1px 5px; border-radius: 99px; color: #8a5a48; background: #fbefea; font-size: 10.5px; text-align: center; }
+    .entry-menu-panel .menu-separator { height: 1px; margin: 4px 6px; background: #f2e7e1; }
+
+    /* ---------- read-only history manuscript inside a day sheet (neutral pass) ---------- */
+
+    .legacy-document {
+      position: relative;
+      margin: 0 0 19px;
+      padding: 19px 21px 20px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #fafafa;
+      box-shadow: none;
+    }
+    .legacy-document-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+    .legacy-kicker { display: inline-flex; align-items: center; gap: 5px; color: var(--moss); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; }
+    .legacy-kicker svg { width: 13px; height: 13px; }
+    .legacy-document-head h3 { margin: 4px 0 0; color: var(--ink); font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif; font-size: 18px; font-weight: 600; }
+    .legacy-source { max-width: 48%; color: var(--faint); font-size: 12px; text-align: right; }
+    .legacy-content { color: var(--ink-soft); font-size: 14px; line-height: 1.85; }
+    .legacy-time { margin: 17px 0 5px; color: var(--ink); font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif; font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
+    .legacy-time:first-child { margin-top: 0; }
+    .legacy-location { margin: 8px 0 4px; color: inherit; font-size: inherit; font-weight: 400; }
+    .location-badge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 3px 9px; border: 1px solid rgba(153, 85, 64, 0.18); border-radius: 99px; color: #7a4e3e; background: rgba(249, 235, 228, 0.72); font-size: 12px; font-weight: 600; line-height: 1.5; }
+    .location-badge svg { width: 12px; height: 12px; }
+    .legacy-list { margin: 5px 0 9px; padding-left: 20px; }
+    .legacy-list li { padding-left: 2px; }
+    .legacy-list li::marker { color: var(--muted); }
+    .legacy-quote { margin: 8px 0 10px; padding: 2px 0 2px 13px; border-left: 2px solid var(--line-strong); color: var(--ink-soft); font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif; }
+    .legacy-document hr { margin: 16px 0; border: 0; border-top: 1px solid var(--line); }
+    .legacy-code { overflow-x: auto; padding: 9px 11px; border-radius: 9px; background: #f0f1f0; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }
+    .legacy-document-footer { display: flex; align-items: flex-end; flex-direction: column; gap: 6px; margin-top: 13px; padding-top: 9px; border-top: 1px solid var(--line); }
+    .legacy-delete-button { display: inline-flex; min-height: 32px; align-items: center; gap: 4px; padding: 5px 6px; border: 0; color: var(--muted); background: transparent; font-size: 12px; line-height: 1.5; cursor: pointer; }
+    .legacy-delete-button svg { width: 14px; height: 14px; }
+    .legacy-delete-button:hover { color: #a3392f; }
+    .legacy-document mark { padding: 0 2px; border-radius: 3px; color: inherit; background: #f7e4db; }
+
+    @keyframes settle-in {
+      from { opacity: 0; transform: translateY(-3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @keyframes menu-in {
+      from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { scroll-behavior: auto !important; }
+      .detail, .entry-menu-panel { animation: none; }
+      .entry-row, .chevron { transition: none; }
+    }
+
+    @media (max-width: 900px) {
+      .sidebar { display: none; }
+      .main { padding: 22px 18px 54px; }
+      .page-head { padding-bottom: 15px; }
+      h1 { font-size: 26px; }
+      .sheet { padding: 18px 16px 8px; border-radius: 16px; }
+      .sheet-head { padding-bottom: 15px; }
+      .day { gap: 11px; }
+      .day-number { font-size: 58px; }
+      .month { font-size: 12px; }
+      .weekday { font-size: 18px; }
+      .day-nav { gap: 4px; }
+      .nav-arrow { width: 30px; height: 32px; }
+      .today-button { height: 32px; padding: 0 9px; }
+      .period { margin-top: 17px; gap: 10px; }
+      .period h2 { font-size: 16px; }
+      .entry-row { min-height: 54px; grid-template-columns: 70px 50px minmax(0, 1fr) 17px; column-gap: 6px; padding: 11px 0; }
+      .entry-time { font-size: 20px; }
+      .mode { min-width: 38px; padding: 2px 5px; font-size: 11px; }
+      .summary { font-size: 13.5px; }
+      .detail-items { font-size: 14px; }
+      .detail-note { font-size: 13.5px; }
+      .entry.is-open { margin: 8px -10px; padding: 0 10px 12px; }
+      .entry.is-open .entry-menu { top: 10px; right: 10px; }
+    }
+
+    @media (max-width: 660px) {
+      .legacy-document { padding: 15px 14px 17px; }
+      .legacy-document-head { flex-direction: column; gap: 5px; }
+      .legacy-source { max-width: none; text-align: left; }
+      .legacy-document-footer { align-items: flex-start; }
+      .legacy-delete-button { min-height: 44px; padding: 8px 7px; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+    <symbol id="i-footprints" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.5-8 12-8 12s-8-7.5-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar" aria-label="主导航">
+      <div class="brand">
+        <span class="seal">记</span>
+        <div class="brand-copy">
+          <span class="brand-name">此刻</span>
+          <span class="brand-wordmark">LIFELOG</span>
+          <span class="brand-tagline">日子经过，就留下痕迹</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-pen"/></svg><span class="nav-label">落笔<small>写下此刻</small></span></button>
+        <button class="nav-item is-active" type="button" aria-current="page"><svg aria-hidden="true"><use href="#i-calendar"/></svg><span class="nav-label">今日<small>一天的一页</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-book"/></svg><span class="nav-label">重读<small>和过去重逢</small></span></button>
+        <button class="nav-item" type="button"><svg aria-hidden="true"><use href="#i-settings"/></svg><span class="nav-label">设置<small>同步与备份</small></span></button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sync-box">
+          <span class="sync-icon"><svg aria-hidden="true"><use href="#i-cloud"/></svg></span>
+          <span class="sync-copy"><strong>设置同步</strong><small>先配置 Google Drive</small></span>
+        </div>
+        <p class="sidebar-motto">不用开始，<br/>只记下这一刻。</p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="page">
+        <header class="page-head">
+          <div>
+            <span class="kicker">ONE DAY, ONE PAGE</span>
+            <h1>一天，就是一页。</h1>
+          </div>
+          <button class="ghost-button" type="button"><svg aria-hidden="true"><use href="#i-footprints"/></svg>查看今年足迹</button>
+        </header>
+
+        <section class="sheet" aria-label="2026年12月26日的记录">
+          <header class="sheet-head">
+            <div class="day">
+              <span class="day-number">26</span>
+              <div class="day-copy">
+                <span class="month">2026年12月</span>
+                <h2 class="weekday">星期六</h2>
+                <span class="count"><i class="count-dot"></i>今天 · <span id="count">10</span> 条记录</span>
+                <div class="place-route" id="place-route"></div>
+              </div>
+            </div>
+            <div class="day-nav" aria-label="日期切换">
+              <button class="nav-arrow" type="button" aria-label="前一天"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+              <button class="today-button" type="button">今天</button>
+              <button class="nav-arrow" type="button" aria-label="后一天"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+            </div>
+          </header>
+          <div id="timeline"></div>
+          <section class="legacy-document" id="legacy-sample" aria-label="2026-10-25 历史原稿，只读" hidden>
+            <div class="legacy-document-head">
+              <div>
+                <span class="legacy-kicker"><svg aria-hidden="true"><use href="#i-lock"/></svg>历史原稿 · 只读</span>
+                <h3>2026-10-25 的原稿</h3>
+              </div>
+              <span class="legacy-source">导入于 2026-12-26 03:07</span>
+            </div>
+            <div class="legacy-content">
+              <p class="legacy-location"><span class="location-badge"><svg aria-hidden="true"><use href="#i-pin"/></svg>株洲</span></p>
+              <h4 class="legacy-time">15:45 截止</h4>
+              <ul class="legacy-list">
+                <li>玩@橙光游戏, 睡觉(4:47–12:54)</li>
+                <li>吃零食, 吃午饭(牛肉面)</li>
+                <li>玩@FishingInc</li>
+                <li>看@极限挑战</li>
+              </ul>
+              <h4 class="legacy-time">17:07 截止</h4>
+              <ul class="legacy-list">
+                <li>玩@FishingInc</li>
+                <li>吃晚饭(煎饼)</li>
+              </ul>
+            </div>
+            <div class="legacy-document-footer">
+              <button type="button" class="legacy-delete-button"><svg aria-hidden="true"><use href="#i-trash"/></svg>删除原稿</button>
+            </div>
+          </section>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const groups = [
+      {
+        name: '上午',
+        entries: [
+          { time: '08:12', mode: 'now', items: ['刚睡醒'], note: '窗帘没拉严，光落在书桌的一角。' },
+          { time: '09:10', mode: 'now', items: ['泡茶'] },
+          { time: '09:45', mode: 'cutoff', items: ['洗漱', '早餐', '回复消息'], note: '今天试试把手机留在客厅。', location: '株洲' },
+          { time: '10:32', mode: 'cutoff', items: ['收拾房间', '洗衣服'] }
+        ]
+      },
+      {
+        name: '下午',
+        entries: [
+          { time: '12:18', mode: 'now', items: ['听音乐，整理桌面'] },
+          { time: '13:26', mode: 'cutoff', items: ['吃午饭，在街角买了杯咖啡'], note: '咖啡店的窗边位置空着。', location: '长沙' },
+          { time: '14:10', mode: 'cutoff', items: ['读《人生笔记》，摘录感兴趣的段落'] },
+          { time: '15:07', mode: 'cutoff', items: ['读了几页书，整理下午的笔记'], note: '比起总结，更想把当时那句话原样留下来。' }
+        ]
+      },
+      {
+        name: '晚上',
+        entries: [
+          { time: '19:30', mode: 'start', items: ['做晚饭，散步回家'] },
+          { time: '21:15', mode: 'now', items: ['写了几行日记'], note: '今天没什么大事，但想记住这一刻的安静。' }
+        ]
+      }
+    ];
+
+    const modeLabel = { cutoff: '截止', now: '此刻', start: '开始' };
+    const timeline = document.querySelector('#timeline');
+    let count = 0;
+
+    groups.forEach((group) => {
+      const periodGroup = document.createElement('section');
+      periodGroup.className = 'period-group';
+      const heading = document.createElement('div');
+      heading.className = 'period';
+      heading.innerHTML = `<h2>${group.name}</h2>`;
+      periodGroup.append(heading);
+
+      group.entries.forEach((entry) => {
+        count += 1;
+        const article = document.createElement('article');
+        article.className = 'entry';
+
+        article.innerHTML = `
+          <button class="entry-row" type="button" aria-expanded="false">
+            <time class="entry-time">${entry.time}</time>
+            <span class="mode mode-${entry.mode}">${modeLabel[entry.mode]}</span>
+            <span class="summary-cell">
+              <span class="summary">${entry.items.join(' · ')}</span>
+            </span>
+            <svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
+          </button>
+          <div class="detail">
+            <ul class="detail-items">${entry.items.map((item) => `<li>${item}</li>`).join('')}</ul>
+            ${entry.note ? `<p class="detail-note">${entry.note}</p>` : ''}
+          </div>
+          <div class="entry-menu">
+            <button class="entry-menu-button" type="button" aria-label="记录操作" aria-haspopup="menu" aria-expanded="false">···</button>
+            <div class="entry-menu-panel" role="menu" hidden>
+              ${entry.note ? '<button type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-history"/></svg>历史<span class="menu-count">1</span></button>' : ''}
+              <button type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-pencil"/></svg>改文字</button>
+              <div class="menu-separator" role="separator"></div>
+              <button class="danger" type="button" role="menuitem"><svg aria-hidden="true"><use href="#i-trash"/></svg>删除</button>
+            </div>
+          </div>`;
+
+        const button = article.querySelector('.entry-row');
+        article.addEventListener('click', (event) => {
+          if (event.target.closest('.entry-menu')) return;
+          if (event.target.closest('a')) return;
+          if (window.getSelection()?.toString().trim()) return;
+          document.querySelectorAll('.entry-menu-panel').forEach((panel) => { panel.hidden = true; });
+          document.querySelectorAll('.entry-menu-button').forEach((menu) => { menu.setAttribute('aria-expanded', 'false'); });
+          const wasOpen = article.classList.contains('is-open');
+          document.querySelectorAll('.entry.is-open').forEach((other) => {
+            if (other === article) return;
+            other.classList.remove('is-open');
+            other.querySelector('.entry-row').setAttribute('aria-expanded', 'false');
+          });
+          const open = !wasOpen;
+          article.classList.toggle('is-open', open);
+          button.setAttribute('aria-expanded', String(open));
+          if (!open) {
+            const menuButton = article.querySelector('.entry-menu-button');
+            const menuPanel = article.querySelector('.entry-menu-panel');
+            menuButton.setAttribute('aria-expanded', 'false');
+            menuPanel.hidden = true;
+          }
+        });
+
+        const menuButton = article.querySelector('.entry-menu-button');
+        const menuPanel = article.querySelector('.entry-menu-panel');
+        menuButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          const open = menuPanel.hidden;
+          menuPanel.hidden = !open;
+          menuButton.setAttribute('aria-expanded', String(open));
+        });
+        menuPanel.querySelectorAll('button').forEach((item) => {
+          item.addEventListener('click', () => {
+            menuPanel.hidden = true;
+            menuButton.setAttribute('aria-expanded', 'false');
+          });
+        });
+
+        periodGroup.append(article);
+      });
+
+      timeline.append(periodGroup);
+    });
+
+    document.querySelector('#count').textContent = String(count);
+
+    const stops = [];
+    groups.forEach((group) => group.entries.forEach((entry) => {
+      if (entry.location && entry.location !== stops[stops.length - 1]) stops.push(entry.location);
+    }));
+
+    const route = document.querySelector('#place-route');
+    if (stops.length > 0) {
+      route.setAttribute('aria-label', `当日地点：${stops.join(' 到 ')}`);
+      route.innerHTML = `<svg aria-hidden="true"><use href="#i-pin"/></svg>` + stops.map((stop, index) => {
+        const destination = index === stops.length - 1 && stops.length > 1 ? ' is-destination' : '';
+        const connector = index === 0 ? '' : '<svg class="route-arrow" viewBox="0 0 32 10" aria-hidden="true"><path d="M1 5h28M24 1l6 4-6 4"/></svg>';
+        return `${connector}<span class="place-stop${destination}">${stop}</span>`;
+      }).join('');
+    }
+
+    // A day that holds only a read-only legacy manuscript (?legacy=1).
+    if (new URLSearchParams(location.search).get('legacy') === '1') {
+      timeline.style.display = 'none';
+      route.style.display = 'none';
+      document.querySelector('#legacy-sample').hidden = false;
+      document.querySelector('.day-number').textContent = '25';
+      document.querySelector('.month').textContent = '2026年10月';
+      document.querySelector('.weekday').textContent = '星期日';
+      document.querySelector('.count').innerHTML = '<i class="count-dot"></i>10月25日 · 0 条记录';
+    }
+
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('.entry-menu')) return;
+      document.querySelectorAll('.entry-menu-panel').forEach((panel) => { panel.hidden = true; });
+      document.querySelectorAll('.entry-menu-button').forEach((button) => { button.setAttribute('aria-expanded', 'false'); });
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      document.querySelectorAll('.entry-menu-panel').forEach((panel) => { panel.hidden = true; });
+      document.querySelectorAll('.entry-menu-button').forEach((button) => { button.setAttribute('aria-expanded', 'false'); });
+    });
+  </script>
+</body>
+</html>

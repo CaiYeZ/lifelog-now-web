@@ -371,8 +371,6 @@ export default function App() {
         {view === 'capture' && (
           <CaptureView
             api={api}
-            selectedDay={selectedDay}
-            onDayChange={(dayKey) => changeDay(dayKey)}
             onSaved={(dayKey) => {
               setSelectedDay(dayKey);
               writeRoute('capture', dayKey, true);

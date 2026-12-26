@@ -277,12 +277,18 @@ try {
   await page.locator('#location-input').fill('株洲');
   await page.locator('.composer-card button[type="submit"]').click();
   await toast(page, '已保存在本机');
+  assert.equal(await page.locator('#items-input').inputValue(), '');
+  assert.equal(await page.locator('#note-input').inputValue(), '');
+  assert.equal(await page.locator('#location-input').inputValue(), '株洲');
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   let cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 1);
-  const firstTime = await cards.first().locator('.entry-time').innerText();
+  const firstTime = await cards.first().locator('.agenda-row-time').innerText();
   assert.match(firstTime, /^\d{2}:\d{2}$/);
   assert.match(await cards.first().innerText(), /截止/);
   assert.match(await cards.first().innerText(), /吃午饭\(卤肉饭\)/);
+  await cards.first().locator('.agenda-row').click();
   assert.match(await cards.first().innerText(), /希望以后不再漏掉细节/);
   assert.equal(await cards.first().locator('.entry-items li').count(), 2);
   const timelineLabelSizes = await cards.first().evaluate((card) => {
@@ -294,17 +300,20 @@ try {
   });
   assert.ok(timelineLabelSizes.mode >= 12, `模式标签字号应至少 12px：${timelineLabelSizes.mode}`);
   assert.ok(timelineLabelSizes.location >= 12, `地点标签字号应至少 12px：${timelineLabelSizes.location}`);
-  assert.equal(await page.locator('#items-input').inputValue(), '');
-  assert.equal(await page.locator('#note-input').inputValue(), '');
-  assert.equal(await page.locator('#location-input').inputValue(), '株洲');
+  await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('截止记录当场写入：时分精确到分钟，多条事项、感想、地点均显示');
 
   // Regression: a normal refresh after saving must render from the new app shell,
   // without Ctrl+F5 and without losing the record already in IndexedDB.
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   assert.equal(await page.locator('.timeline-item').count(), 1);
   assert.match(await page.locator('.timeline-item').first().innerText(), /吃午饭\(卤肉饭\)/);
+  await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('保存后进行普通刷新也能直接恢复页面与记录，无需强制刷新');
 
   // Shortcuts are created by the user, never inferred from saved frequency.
@@ -324,11 +333,8 @@ try {
   await page.locator('.quick-toggle').click();
   await page.locator('#quick-palette').waitFor();
   await lunchChip.waitFor();
-  assert.equal(
-    await page.evaluate(() => Boolean(document.activeElement?.closest('#quick-palette'))),
-    true,
-    '打开常写抽屉后应把焦点移入抽屉'
-  );
+  await page.waitForFunction(() => Boolean(document.activeElement?.closest('#quick-palette')));
+  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('#quick-palette'))), true, '打开常写抽屉后应把焦点移入抽屉');
   await lunchChip.click();
   assert.equal(await page.locator('#items-input').inputValue(), '吃午饭(卤肉饭)');
   assert.equal(await lunchChip.getAttribute('aria-pressed'), 'true');
@@ -427,7 +433,7 @@ try {
   assert.equal(await page.locator('#items-input').inputValue(), '写到一半的草稿');
   assert.equal(await page.locator('#background-input').inputValue(), '正在听的背景');
   assert.equal(await page.locator('#note-input').inputValue(), '千万别丢的细节');
-  assert.equal(await page.locator('.timeline-item').count(), 1);
+  assert.match(await page.locator('.draft-paper').innerText(), /写到一半的草稿/);
   pass('未保存的事项、模式、背景与感想在普通刷新后仍完整保留');
 
   // Clear the draft so it does not leak into the following checks.
@@ -443,15 +449,20 @@ try {
   await page.locator('#note-input').fill('主线剧情✅');
   await page.locator('.composer-card button[type="submit"]').click();
   await toast(page, '此刻');
-  cards = page.locator('.timeline-item');
-  assert.equal(await cards.count(), 2);
-  assert.match(await cards.first().innerText(), /此刻/);
-  assert.match(await cards.first().innerText(), /背景播放：看《一起同过窗 2》/);
   assert.equal(await page.locator('.mode-tab-cutoff').getAttribute('aria-selected'), 'true');
   await page.locator('.active-background-card').waitFor();
   assert.match(await page.locator('.active-background-card').innerText(), /看《一起同过窗 2》/);
   assert.match(await page.locator('.active-background-card').getAttribute('title'), /背景仍在播放/);
   assert.equal(await page.locator('.background-dock').isVisible(), false);
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  cards = page.locator('.timeline-item');
+  assert.equal(await cards.count(), 2);
+  assert.match(await cards.last().innerText(), /此刻/);
+  await cards.last().locator('.agenda-row').click();
+  assert.match(await cards.last().innerText(), /背景播放：看《一起同过窗 2》/);
+  await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('此刻记录保存后自动回到截止；手机端只在输入框下方保留紧凑的背景状态，不重复占空间');
 
   await page.locator('.mode-tab-cutoff').click();
@@ -460,33 +471,18 @@ try {
   await page.locator('#items-input').fill('拿外卖');
   await page.locator('.composer-card button[type="submit"]').click();
   await toast(page, '截止');
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 3);
-  const takeaway = cards.first();
+  const takeaway = cards.last();
   assert.equal(await takeaway.locator('.entry-background').count(), 0);
   assert.equal(await takeaway.locator('.entry-items li').count(), 1);
   assert.equal(await page.locator('.timeline-item .entry-background').count(), 1);
+  await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await page.locator('.active-background-card').waitFor();
   pass('新增其他事项时不会复制背景，也不把它算进新记录；背景仍保持为当前状态');
-
-  // The capture-page timeline defaults to newest first and remembers a user's choice.
-  cards = page.locator('.timeline-item');
-  assert.match(await cards.first().innerText(), /拿外卖/);
-  assert.match(await cards.last().innerText(), /吃午饭/);
-  const orderToggle = page.locator('.timeline-order-toggle');
-  assert.match(await orderToggle.innerText(), /最新在上/);
-  await orderToggle.click();
-  assert.match(await orderToggle.innerText(), /最早在上/);
-  assert.match(await cards.first().innerText(), /吃午饭/);
-  assert.match(await cards.last().innerText(), /拿外卖/);
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
-  assert.match(await page.locator('.timeline-order-toggle').innerText(), /最早在上/);
-  assert.match(await page.locator('.timeline-item').first().innerText(), /吃午饭/);
-  await page.locator('.timeline-order-toggle').click();
-  assert.match(await page.locator('.timeline-order-toggle').innerText(), /最新在上/);
-  assert.match(await page.locator('.timeline-item').first().innerText(), /拿外卖/);
-  pass('落笔时间线默认最新在上，可切换为最早在上；选择在刷新后保留');
 
   await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
   await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
@@ -509,22 +505,30 @@ try {
   await page.locator('#items-input').fill('开始读一本书');
   await page.locator('.composer-card button[type="submit"]').click();
   await toast(page, '开始');
+  assert.equal(await page.locator('.mode-tab-cutoff').getAttribute('aria-selected'), 'true');
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 5);
-  assert.match(await cards.first().innerText(), /开始读一本书/);
-  assert.match(await cards.first().locator('.mode-badge').innerText(), /^开始$/);
-  assert.equal(await page.locator('.mode-tab-cutoff').getAttribute('aria-selected'), 'true');
+  assert.match(await cards.last().innerText(), /开始读一本书/);
+  assert.match(await cards.last().locator('.agenda-row-mode').innerText(), /^开始$/);
   pass('开始式单独保留；保存后自动回到最常用的截止模式，减少下次记错模式');
 
   console.log('\n[3] 只改文字、保留历史版本');
+  await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await page.locator('.mode-tab-cutoff').click();
   await page.locator('#items-input').fill('临时删除测试');
   await page.locator('.composer-card button[type="submit"]').click();
   await toast(page, '截止');
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 6);
-  await cards.first().getByRole('button', { name: '删除', exact: true }).click();
-  await cards.first().locator('.danger-button').click();
+  await cards.last().locator('.agenda-row').click();
+  await cards.last().locator('.agenda-menu-button').click();
+  await cards.last().getByRole('menuitem', { name: '删除', exact: true }).click();
+  await cards.last().locator('.danger-button').click();
   await toast(page, '这一条已删除');
   assert.equal(await page.locator('.timeline-item').count(), 5);
   assert.ok(!(await page.locator('.timeline').innerText()).includes('临时删除测试'));
@@ -532,15 +536,18 @@ try {
 
   let first = page.locator('.timeline-item').filter({ hasText: '吃午饭(卤肉饭)' });
   const editedEntryId = await first.locator('.timeline-card').getAttribute('id');
-  await first.getByRole('button', { name: '改文字', exact: true }).click();
+  await first.locator('.agenda-row').click();
+  await first.locator('.agenda-menu-button').click();
+  await first.getByRole('menuitem', { name: '改文字', exact: true }).click();
   first = page.locator(`#${editedEntryId}`);
   await first.locator('.edit-form textarea').first().fill('睡觉\n吃午饭(牛肉饭)');
   await first.locator('.edit-form .primary-button').click();
   await toast(page, '文字已更新');
-  assert.equal(await first.locator('.entry-time').innerText(), firstTime);
+  assert.equal(await first.locator('.agenda-row-time').innerText(), firstTime);
   assert.match(await first.innerText(), /牛肉饭/);
-  assert.match(await first.locator('.mode-badge').innerText(), /^截止$/);
-  await first.getByRole('button', { name: /历史 1/ }).click();
+  assert.match(await first.locator('.agenda-row-mode').innerText(), /^截止$/);
+  await first.locator('.agenda-menu-button').click();
+  await first.getByRole('menuitem', { name: /历史 1/ }).click();
   assert.match(await first.locator('.history-panel').innerText(), /卤肉饭/);
   const diff = first.locator('.revision-diff');
   await diff.waitFor();
@@ -549,11 +556,14 @@ try {
   await first.locator('.history-panel .history-version .text-button').first().click();
   await toast(page, '旧版本的内容已恢复');
   assert.match(await first.innerText(), /卤肉饭/);
-  assert.equal(await first.locator('.entry-time').innerText(), firstTime);
-  await first.getByRole('button', { name: /历史 2/ }).waitFor();
+  assert.equal(await first.locator('.agenda-row-time').innerText(), firstTime);
+  await first.locator('.agenda-menu-button').click();
+  await first.getByRole('menuitem', { name: /历史 2/ }).waitFor();
   pass('改文字不改变原记录时刻和模式；旧版本可查看、可恢复，恢复也追加历史');
 
   console.log('\n[4] 飞行模式、关闭重开、回到正确时间');
+  await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
+  await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) {
@@ -571,8 +581,10 @@ try {
   await page.locator('.composer-card button[type="submit"]').click();
   await toast(page, '已保存在本机');
   const offlineClockAfterSave = await page.locator('.big-clock').innerText();
-  assert.equal(await page.locator('.timeline-item').count(), 6);
   assert.equal(await page.evaluate(() => localStorage.getItem('lifelog.dirty.v1')), '1');
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  assert.equal(await page.locator('.timeline-item').count(), 6);
   await page.screenshot({ path: path.join(RESULTS, 'mobile-offline.png'), fullPage: true });
   await noHorizontalOverflow(page, '手机有记录页面');
   await page.close();
@@ -581,14 +593,18 @@ try {
   watch(page, 'mobile-reopen');
   await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 20_000 });
   await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   await page.locator('.timeline-item').first().waitFor();
+  await page.locator('.timeline-item').last().locator('.agenda-row').click();
+  assert.equal(await page.locator('.timeline-item').last().locator('.agenda-row').getAttribute('aria-expanded'), 'true');
   const bodyOffline = await page.locator('body').innerText();
   assert.match(bodyOffline, /离线时买的奶茶/);
   assert.match(bodyOffline, /在外面的细节，当场记下/);
   assert.equal(await page.locator('.timeline-item').count(), 6);
   assert.equal(await page.evaluate(() => localStorage.getItem('lifelog.dirty.v1')), '1');
-  assert.match(await page.locator('.timeline-item').first().locator('.entry-time').innerText(), /^\d{2}:\d{2}$/);
-  const reopenedTime = await page.locator('.timeline-item').first().locator('.entry-time').innerText();
+  assert.match(await page.locator('.timeline-item').last().locator('.agenda-row-time').innerText(), /^\d{2}:\d{2}$/);
+  const reopenedTime = await page.locator('.timeline-item').last().locator('.agenda-row-time').innerText();
   assert.ok(
     offlineClock.includes(reopenedTime) || offlineClockAfterSave.includes(reopenedTime),
     `离线记录时刻应与保存前后钟点一致：${JSON.stringify({ offlineClock, offlineClockAfterSave, reopenedTime })}`
@@ -671,55 +687,143 @@ try {
   await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
   await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   assert.equal(await desktopPage.evaluate(() => document.activeElement?.id), 'items-input');
-  await desktopPage.locator('.timeline-stack').waitFor();
-  assert.equal(await desktopPage.locator('.timeline-peek').count(), 5);
-  assert.equal(await desktopPage.locator('.timeline-stack > .timeline-item').count(), 1);
-  assert.match(await desktopPage.locator('.timeline-stack > .timeline-item .timeline-card').innerText(), /离线时买的奶茶/);
-  const restoredCardStyle = await desktopPage.locator('.timeline-stack > .timeline-item .timeline-card').evaluate((card) => {
-    const style = getComputedStyle(card);
-    const time = card.querySelector('.entry-time');
+  const draftPreview = desktopPage.locator('.draft-paper');
+  await draftPreview.waitFor();
+  assert.equal(await desktopPage.locator('.paper-pin').count(), 0, '落笔编辑纸已移除旧纸胶带装饰，改用白纸细线');
+  assert.match(await desktopPage.locator('.draft-preview-column').innerText(), /成稿预览/);
+  assert.match(await draftPreview.innerText(), /还没有写下内容/);
+  assert.equal(await desktopPage.locator('.timeline-item').count(), 0);
+  assert.equal(await desktopPage.locator('.capture-timeline').count(), 0);
+  const captureAlignment = await desktopPage.evaluate(() => {
+    const rect = (selector) => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, width: box.width };
+    };
     return {
-      paddingTop: parseFloat(style.paddingTop),
-      paddingBottom: parseFloat(style.paddingBottom),
-      timeFontSize: time ? parseFloat(getComputedStyle(time).fontSize) : 0
+      composer: rect('.composer-card'),
+      preview: rect('.draft-paper'),
+      composerColumn: rect('.composer-column'),
+      previewColumn: rect('.draft-preview-column')
     };
   });
-  assert.ok(restoredCardStyle.paddingTop >= 16 && restoredCardStyle.paddingBottom >= 12, `时间线卡片应恢复原来的舒展内边距：${JSON.stringify(restoredCardStyle)}`);
-  assert.ok(restoredCardStyle.timeFontSize >= 23, `时间线时间字号应恢复原来的大小：${JSON.stringify(restoredCardStyle)}`);
-  const noTrailingBlank = async () => desktopPage.locator('.capture-timeline').evaluate((column) => {
-    const stack = column.querySelector('.timeline-stack');
-    const lastItem = stack?.lastElementChild;
-    if (!stack || !lastItem) return null;
-    return {
-      gapBelowContent: column.getBoundingClientRect().bottom - lastItem.getBoundingClientRect().bottom,
-      stackHeight: stack.getBoundingClientRect().height,
-      peekCount: column.querySelectorAll('.timeline-peek').length
-    };
-  });
-  const overviewGap = await noTrailingBlank();
-  assert.ok(overviewGap !== null && overviewGap.gapBelowContent >= 0 && overviewGap.gapBelowContent < 8, `折叠清单不应在底部留下大块空白：${JSON.stringify(overviewGap)}`);
-  await desktopPage.locator('.timeline-peek').filter({ hasText: '卤肉饭' }).click();
-  await desktopPage.waitForFunction(() =>
-    document.querySelector('.timeline-stack > .timeline-item .timeline-card')?.textContent?.includes('卤肉饭') &&
-    document.activeElement?.id.startsWith('entry-')
-  );
-  assert.equal(await desktopPage.locator('.timeline-peek').count(), 5);
-  assert.match(await desktopPage.locator('.timeline-stack > .timeline-item .timeline-card').innerText(), /卤肉饭/);
-  const timelineTitleFits = await desktopPage.locator('.capture-timeline .day-nav-title h2').evaluate((title) =>
-    title.scrollWidth <= title.clientWidth + 1
-  );
-  assert.equal(timelineTitleFits, true, '加宽编辑区后，右侧日期标题仍应完整显示');
-  const overviewGapAfterSwitch = await noTrailingBlank();
-  assert.ok(overviewGapAfterSwitch !== null && overviewGapAfterSwitch.gapBelowContent >= 0 && overviewGapAfterSwitch.gapBelowContent < 8, `切换节点后也不应留下大块空白：${JSON.stringify(overviewGapAfterSwitch)}`);
-  const latestPeek = desktopPage.locator('.timeline-peek').first();
-  assert.match(await latestPeek.innerText(), /离线时买的奶茶/);
-  await latestPeek.focus();
-  await desktopPage.keyboard.press('Enter');
+  assert.ok(Math.abs(captureAlignment.composer.top - captureAlignment.preview.top) < 0.6, `编辑卡与预览卡顶部应对齐：${JSON.stringify(captureAlignment)}`);
+  assert.ok(Math.abs(captureAlignment.composerColumn.bottom - captureAlignment.previewColumn.bottom) < 0.6, `左右两列底部应平齐：${JSON.stringify(captureAlignment)}`);
+
+  // The right-hand sheet updates as the user writes and mirrors final reading order.
+  await desktopPage.locator('#items-input').fill('预览里的第一件事\n第二件事');
+  await desktopPage.locator('#note-input').fill('这是还没保存的旁白。');
+  await desktopPage.locator('#location-input').fill('株洲');
+  await desktopPage.locator('.mode-tab-now').click();
+  await desktopPage.locator('#background-input').fill('预览里的背景播放');
   await desktopPage.waitForFunction(() => {
-    const stage = document.querySelector('.timeline-stack > .timeline-item .timeline-card');
-    return stage?.textContent?.includes('离线时买的奶茶') && document.activeElement?.id.startsWith('entry-');
+    const preview = document.querySelector('.draft-paper')?.textContent ?? '';
+    return preview.includes('预览里的第一件事')
+      && preview.includes('第二件事')
+      && preview.includes('这是还没保存的旁白。')
+      && preview.includes('株洲')
+      && preview.includes('预览里的背景播放');
   });
-  pass('落笔时间线恢复原来的卡片比例；右侧改为折叠节点清单，默认展开最新一条，点选或键盘展开其他节点后清单仍然紧凑无大片空白');
+  await desktopPage.waitForTimeout(300);
+  assert.equal(await desktopPage.locator('.timeline-item').count(), 0, '未点击保存的草稿不应写入今日');
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-live-preview.png') });
+  const capturePaint = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        fontFamily: style.fontFamily,
+        fontWeight: style.fontWeight,
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopColor: style.borderTopColor,
+        borderRadius: style.borderTopLeftRadius,
+        boxShadow: style.boxShadow
+      };
+    };
+    return {
+      composer: pick('.composer-card'),
+      clock: pick('.big-clock'),
+      modeNow: pick('.mode-tab-now.is-active'),
+      modeNowHint: pick('.mode-tab-now.is-active small'),
+      items: pick('#items-input'),
+      background: pick('.background-field'),
+      note: pick('.note-wrap'),
+      noteInput: pick('#note-input'),
+      submit: pick('.composer-submit-row .primary-button'),
+      previewTitle: pick('.draft-preview-head h2'),
+      previewIntro: pick('.draft-preview-intro'),
+      previewStatus: pick('.draft-preview-status'),
+      paper: pick('.draft-paper'),
+      time: pick('.draft-time'),
+      badge: pick('.mode-badge'),
+      draftItems: pick('.draft-items'),
+      draftNote: pick('.draft-note'),
+      gradients: [...document.querySelectorAll('.capture-view *')]
+        .filter((element) => getComputedStyle(element).backgroundImage !== 'none')
+        .map((element) => String(element.className))
+    };
+  });
+  assert.equal(capturePaint.composer.backgroundColor, 'rgb(255, 255, 255)', '落笔编辑纸应是纯白纸面');
+  assert.equal(capturePaint.composer.backgroundImage, 'none', '落笔编辑纸不应残留旧纸渐变');
+  assert.equal(capturePaint.composer.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(capturePaint.composer.borderRadius, '20px');
+  assert.match(capturePaint.composer.boxShadow, /^rgba\(20, 20, 20, 0\.0\d+\) 0px 1px 2px 0px/, '落笔纸面应使用与今日页一致的极轻中性投影');
+  assert.ok(capturePaint.clock.fontFamily.includes('Microsoft YaHei UI'), '记录时刻应为无衬线数字');
+  assert.equal(capturePaint.clock.fontWeight, '600');
+  assert.equal(capturePaint.modeNow.color, 'rgb(63, 119, 93)', '此刻模式保留绿色状态色');
+  assert.equal(capturePaint.modeNow.backgroundColor, 'rgb(233, 242, 237)');
+  assert.equal(capturePaint.modeNowHint.fontSize, 12);
+  assert.equal(capturePaint.modeNowHint.color, 'rgb(63, 119, 93)');
+  assert.equal(capturePaint.items.backgroundColor, 'rgb(250, 250, 250)');
+  assert.equal(capturePaint.items.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(capturePaint.items.borderRadius, '12px');
+  assert.equal(capturePaint.items.fontSize, 15);
+  assert.equal(capturePaint.background.backgroundColor, 'rgb(250, 250, 250)');
+  assert.equal(capturePaint.background.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(capturePaint.background.boxShadow, 'none');
+  assert.equal(capturePaint.note.backgroundColor, 'rgb(250, 250, 250)');
+  assert.equal(capturePaint.note.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(capturePaint.note.borderRadius, '12px');
+  assert.ok(capturePaint.noteInput.fontFamily.includes('Microsoft YaHei UI'));
+  assert.equal(capturePaint.noteInput.fontSize, 14);
+  assert.equal(capturePaint.submit.backgroundColor, 'rgb(155, 62, 40)', '落笔主按钮应使用赭棕主题色');
+  assert.equal(capturePaint.submit.color, 'rgb(255, 255, 255)');
+  assert.equal(capturePaint.submit.borderRadius, '10px');
+  assert.equal(capturePaint.submit.boxShadow, 'none');
+  assert.equal(capturePaint.previewTitle.fontFamily.includes('Microsoft YaHei UI'), true, '成稿预览标题应为无衬线，不再用旧衬线眉题');
+  assert.equal(capturePaint.previewTitle.fontSize, 24);
+  assert.equal(capturePaint.previewIntro.fontSize, 13);
+  assert.equal(capturePaint.previewStatus.color, 'rgb(155, 62, 40)');
+  assert.equal(capturePaint.paper.backgroundColor, 'rgb(255, 255, 255)');
+  assert.equal(capturePaint.paper.backgroundImage, 'none');
+  assert.equal(capturePaint.paper.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(capturePaint.paper.borderRadius, '20px');
+  assert.equal(capturePaint.time.fontSize, 26);
+  assert.equal(capturePaint.badge.fontSize, 12, '模式标签不小于 12px');
+  assert.equal(capturePaint.badge.color, 'rgb(63, 119, 93)');
+  assert.equal(capturePaint.draftItems.fontSize, 15.5);
+  assert.equal(capturePaint.draftNote.fontSize, 15);
+  assert.deepEqual(capturePaint.gradients, [], '落笔页不应残留任何旧背景渐变');
+  pass('落笔页与静态预览一致：白纸细线、无纸胶带与旧渐变，赭棕主按钮、绿色此刻状态，成稿预览标题 24px / 时刻 26px / 事项 15.5px / 旁白 15px');
+  await desktopPage.locator('.mode-tab-cutoff').click();
+  await desktopPage.locator('#items-input').fill('');
+  await desktopPage.locator('#note-input').fill('');
+  await desktopPage.locator('#location-input').fill('');
+  await desktopPage.waitForFunction(() => document.querySelector('.draft-paper')?.textContent?.includes('还没有写下内容'));
+  pass('落笔右侧实时成稿预览：随事项、地点、模式、背景与旁白同步排版；未保存草稿不进入今日，清空后回到空预览');
+  await desktopPage.setViewportSize({ width: 2006, height: 1276 });
+  await desktopPage.waitForFunction(() => {
+    const left = document.querySelector('.composer-column')?.getBoundingClientRect();
+    const right = document.querySelector('.draft-preview-column')?.getBoundingClientRect();
+    return left && right && Math.abs(left.width - right.width) < 1;
+  });
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-capture-aligned-wide.png') });
+  await desktopPage.setViewportSize({ width: 1440, height: 1000 });
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  pass('落笔左右两列顶部与底部对齐，宽屏下等宽；左侧编辑器保持 720px 宽');
   const editorCardWidth = await desktopPage.locator('.composer-card').evaluate((card) => card.getBoundingClientRect().width);
   assert.ok(editorCardWidth >= 700, `桌面编辑区应明显加宽：${editorCardWidth}`);
   const restoredPreferences = await desktopPage.evaluate(() => ({
@@ -767,8 +871,6 @@ try {
   assert.match(await desktopPage.locator('.quick-palette .quick-manage-head').innerText(), /共 18 项/);
   pass('常写删除集中在“批量删除”入口：勾选两项、二次确认后一次删除，单项不再带删除按钮');
   await desktopPage.locator('.quick-palette-foot').getByRole('button', { name: '完成' }).click();
-  assert.ok((await desktopPage.locator('.timeline').innerText()).includes('离线时买的奶茶'));
-  assert.ok(!(await desktopPage.locator('.timeline').innerText()).includes('临时删除测试'));
   const brandTagline = await desktopPage.locator('.sidebar .brand-tagline').evaluate((element) => {
     const sidebar = element.closest('.sidebar');
     return {
@@ -785,9 +887,252 @@ try {
   await reportLowContrast(desktopPage, '电脑落笔与时间线');
   await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-populated.png'), fullPage: true });
   pass('全新浏览器只靠备份就恢复了记录、历史、删除状态与正确时分');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  assert.ok((await desktopPage.locator('.timeline').innerText()).includes('离线时买的奶茶'));
+  assert.ok(!(await desktopPage.locator('.timeline').innerText()).includes('临时删除测试'));
+  await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-today.png'), fullPage: true });
+  const agendaOverview = await desktopPage.evaluate(() => {
+    const rows = [...document.querySelectorAll('.agenda-item')];
+    return {
+      rows: rows.length,
+      periods: [...document.querySelectorAll('.agenda-period span')].map((label) => label.textContent?.trim()),
+      openRows: rows.filter((row) => row.classList.contains('is-open')).length,
+      withTime: rows.filter((row) => /^\d{2}:\d{2}$/.test(row.querySelector('.agenda-row-time')?.textContent?.trim() ?? '')).length,
+      withSummary: rows.filter((row) => Boolean(row.querySelector('.agenda-row-summary')?.textContent?.trim())).length,
+      paperShadow: getComputedStyle(document.querySelector('.today-paper')).boxShadow,
+      tableLight: getComputedStyle(document.body).backgroundImage,
+      dayNavBottom: document.querySelector('.today-paper .agenda-day-nav').getBoundingClientRect().bottom,
+      timelineTop: document.querySelector('.today-paper .timeline').getBoundingClientRect().top,
+      titleFontSize: parseFloat(getComputedStyle(document.querySelector('.today-view h1')).fontSize),
+      timeFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-row-time')).fontSize),
+      periodFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-period')).fontSize)
+    };
+  });
+  assert.equal(agendaOverview.rows, 6);
+  assert.ok(agendaOverview.periods.length >= 1 && agendaOverview.periods.every((period) => ['凌晨', '上午', '下午', '晚上'].includes(period ?? '')));
+  assert.equal(agendaOverview.openRows, 0);
+  assert.equal(agendaOverview.withTime, agendaOverview.rows);
+  assert.equal(agendaOverview.withSummary, agendaOverview.rows);
+  assert.equal(await desktopPage.locator('.today-paper-ribbon').count(), 0, '清爽单页日程不再叠放小缎带');
+  assert.notEqual(agendaOverview.paperShadow, 'none', '今日纸页应有柔和纸页阴影');
+  assert.equal(agendaOverview.tableLight, 'none', '简约风使用干净的纯色背景');
+  assert.ok(agendaOverview.dayNavBottom < agendaOverview.timelineTop, '今日页应回到单列：日期页头在上，日程在下');
+  assert.ok(Math.abs(agendaOverview.titleFontSize - 30) < 0.1, `今日页标题应为 30px：${agendaOverview.titleFontSize}`);
+  assert.ok(Math.abs(agendaOverview.timeFontSize - 22) < 0.1, `今日记录的时刻应为预览的 22px：${agendaOverview.timeFontSize}`);
+  assert.ok(Math.abs(agendaOverview.periodFontSize - 17) < 0.1, `时段标题应为预览的 17px：${agendaOverview.periodFontSize}`);
+  const todayTypeScale = await desktopPage.evaluate(() => {
+    const size = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
+    return {
+      dayNumber: size('.today-paper .agenda-day-number'),
+      month: size('.today-paper .agenda-year-month'),
+      weekday: size('.today-paper .agenda-date-copy h2'),
+      count: size('.today-paper .agenda-date-count'),
+      route: size('.today-paper .agenda-date-route'),
+      mode: size('.today-paper .agenda-row-mode'),
+      summary: size('.today-paper .agenda-row-summary'),
+      footButton: size('.today-view .view-heading > .soft-button')
+    };
+  });
+  assert.deepEqual(todayTypeScale, {
+    dayNumber: 68,
+    month: 13,
+    weekday: 19,
+    count: 11.5,
+    route: 12,
+    mode: 11.5,
+    summary: 16.5,
+    footButton: 11.5
+  }, '今日页字号应逐项与确认的静态预览一致');
+  assert.equal(await desktopPage.locator('.agenda-notes-toggle, .agenda-note-preview').count(), 0, '今日页不保留参考图的“显示旁白”复制控件');
+  assert.match(await desktopPage.locator('.agenda-date-count').innerText(), /^今天 · 6 条记录$/);
+  assert.equal(await desktopPage.locator('.agenda-toolbar').count(), 0, '今日页取消单独的工具栏横条，记录数并入日期区');
+  assert.match(await desktopPage.locator('.agenda-date-route').innerText(), /株洲/);
+  assert.equal(
+    await desktopPage.locator('.agenda-route-stop').first().evaluate((stop) => getComputedStyle(stop, '::before').content),
+    'none',
+    '地点前不再绘制圆点'
+  );
+  const todayModeColors = await desktopPage.evaluate(() => Object.fromEntries(
+    ['now', 'cutoff', 'start'].map((mode) => [
+      mode,
+      getComputedStyle(document.querySelector(`.today-paper .timeline-${mode} .agenda-row-mode`)).color
+    ])
+  ));
+  assert.equal(new Set(Object.values(todayModeColors)).size, 3, `此刻 / 截止 / 开始 应保持三种状态色：${JSON.stringify(todayModeColors)}`);
+  const firstAgendaRow = desktopPage.locator('.agenda-item').first().locator('.agenda-row');
+  assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'false');
+  await firstAgendaRow.click();
+  assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'true');
+  assert.equal(await desktopPage.locator('.agenda-item').first().locator('.entry-note').isVisible(), true);
+  await desktopPage.waitForTimeout(260);
+  const openCardPaint = await desktopPage.locator('.agenda-item.is-open .timeline-card').evaluate((card) => {
+    const style = getComputedStyle(card);
+    return {
+      borderTopWidth: style.borderTopWidth,
+      borderRightWidth: style.borderRightWidth,
+      borderBottomWidth: style.borderBottomWidth,
+      borderLeftWidth: style.borderLeftWidth,
+      borderLeftStyle: style.borderLeftStyle,
+      backgroundImage: style.backgroundImage,
+      backgroundColor: style.backgroundColor,
+      boxShadow: style.boxShadow
+    };
+  });
+  assert.equal(openCardPaint.borderLeftWidth, '0px', '展开行不应残留按模式着色的左边框');
+  assert.equal(openCardPaint.borderLeftStyle, 'none');
+  assert.equal(openCardPaint.borderTopWidth, '0px');
+  assert.equal(openCardPaint.borderRightWidth, '0px');
+  assert.equal(openCardPaint.borderBottomWidth, '0px');
+  assert.equal(openCardPaint.backgroundImage, 'none', '展开行不能叠加旧渐变');
+  assert.equal(openCardPaint.backgroundColor, 'rgb(255, 255, 255)', '展开行应使用纯白底');
+  assert.ok(openCardPaint.boxShadow.includes('inset') && openCardPaint.boxShadow.includes('1px'), '展开行应以 1px 内描边区分于白底');
+  const openDetailType = await desktopPage.evaluate(() => ({
+    items: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-items')).fontSize),
+    note: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-note')).fontSize)
+  }));
+  assert.deepEqual(openDetailType, { items: 15.5, note: 15 }, '展开后的正文和旁白字号应与预览一致');
+  await desktopPage.locator('.agenda-item').first().locator('.entry-note').click();
+  assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'false');
+  await firstAgendaRow.click();
+  await desktopPage.locator('.agenda-menu-button').first().click();
+  assert.equal(await desktopPage.locator('.agenda-menu-panel').isVisible(), true);
+  assert.match(await desktopPage.locator('.agenda-menu-panel').innerText(), /改文字[\s\S]*删除/);
+  await desktopPage.keyboard.press('Escape');
+  assert.equal(await desktopPage.locator('.agenda-menu-panel').count(), 0);
+  const secondAgendaRow = desktopPage.locator('.agenda-item').nth(1).locator('.agenda-row');
+  await secondAgendaRow.click();
+  assert.equal(await desktopPage.locator('.agenda-item.is-open').count(), 1, '同一时间只能展开一条记录');
+  assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'false');
+  assert.equal(await secondAgendaRow.getAttribute('aria-expanded'), 'true');
+  await secondAgendaRow.click();
+  assert.equal(await desktopPage.locator('.agenda-item.is-open').count(), 0);
+  await desktopPage.locator('.today-paper .entry-body').first().waitFor({ state: 'hidden' });
+  pass('今日页是简约单页日程：日期区收录数、地点路线与放大时刻；点击整条记录可切换详情，但同一时间只开一条；详情操作收进 ··· 菜单');
+
+  await desktopPage.setViewportSize({ width: 900, height: 1000 });
+  await desktopPage.waitForTimeout(100);
+  const compactTodayType = await desktopPage.evaluate(() => {
+    const size = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
+    return {
+      title: size('.today-view h1'),
+      dayNumber: size('.today-paper .agenda-day-number'),
+      month: size('.today-paper .agenda-year-month'),
+      weekday: size('.today-paper .agenda-date-copy h2'),
+      period: size('.today-paper .agenda-period span'),
+      time: size('.today-paper .agenda-row-time'),
+      mode: size('.today-paper .agenda-row-mode'),
+      summary: size('.today-paper .agenda-row-summary')
+    };
+  });
+  assert.deepEqual(compactTodayType, {
+    title: 26,
+    dayNumber: 58,
+    month: 12,
+    weekday: 18,
+    period: 16,
+    time: 20,
+    mode: 11,
+    summary: 13.5
+  }, '900px 及以下应与静态预览使用同一套紧凑字号，不能等缩到手机宽才切换');
+  await desktopPage.setViewportSize({ width: 1440, height: 1000 });
+  await desktopPage.waitForTimeout(100);
 
   await desktopPage.locator('.side-nav-item').filter({ hasText: '重读' }).click();
   await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
+  await desktopPage.locator('.month-card').first().waitFor();
+  const reviewDefaultPaint = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopColor: style.borderTopColor,
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        borderRadius: style.borderTopLeftRadius,
+        boxShadow: style.boxShadow,
+        opacity: style.opacity
+      };
+    };
+    const gradients = [];
+    const warmBackgrounds = [];
+    const themeAccent = '.review-hero-mark, .activity-icon, .heatmap-cell, .heatmap-swatch, .review-view .primary-button';
+    for (const element of document.querySelectorAll('.review-view *')) {
+      const style = getComputedStyle(element);
+      if (style.backgroundImage !== 'none') gradients.push(String(element.className));
+      const match = style.backgroundColor.match(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/);
+      if (!match) continue;
+      const alpha = match[4] === undefined ? 1 : Number(match[4]);
+      if (
+        alpha > 0
+        && Number(match[1]) > Number(match[2]) + 6
+        && Number(match[1]) > Number(match[3]) + 6
+        && !element.closest(themeAccent)
+      ) {
+        warmBackgrounds.push(String(element.className));
+      }
+    }
+    return {
+      hero: pick('.review-hero'),
+      heroMark: pick('.review-hero-mark'),
+      heroKicker: pick('.review-hero .eyebrow'),
+      heroTitle: pick('.review-hero h2'),
+      heroNote: pick('.review-hero p'),
+      searchInput: pick('.search-box input'),
+      activity: pick('.activity-card'),
+      activityIcon: pick('.activity-icon'),
+      activityTitle: pick('.activity-title h2'),
+      activityCount: pick('.activity-summary strong'),
+      activityCaption: pick('.activity-caption'),
+      month: pick('.month-card:not(.is-empty)'),
+      monthNumber: pick('.month-card:not(.is-empty) .month-card-date strong'),
+      monthMeta: pick('.month-card:not(.is-empty) .month-card-meta'),
+      emptyMonth: pick('.month-card.is-empty'),
+      gradients,
+      warmBackgrounds
+    };
+  });
+  assert.equal(reviewDefaultPaint.hero.backgroundColor, 'rgb(255, 255, 255)', '重读首屏应是纯白纸面');
+  assert.equal(reviewDefaultPaint.hero.backgroundImage, 'none', '重读首屏不应再有旧暖纸渐变');
+  assert.equal(reviewDefaultPaint.hero.borderRadius, '20px');
+  assert.equal(reviewDefaultPaint.hero.borderTopColor, 'rgb(231, 232, 233)', '重读纸面应使用中性细线');
+  assert.equal(reviewDefaultPaint.hero.borderTopWidth, '1px');
+  assert.match(reviewDefaultPaint.hero.boxShadow, /^rgba\(20, 20, 20, 0\.0\d+\) 0px 1px 2px 0px/, '重读纸面投影应与今日页同为极轻中性投影');
+  assert.equal(reviewDefaultPaint.heroMark.color, 'rgb(70, 73, 74)', '重读本子图标不强制使用主题色；改用中性 ink-soft');
+  assert.equal(reviewDefaultPaint.heroMark.backgroundColor, 'rgb(242, 242, 243)', '重读本子图标底应为中性浅灰而非主题色浅底');
+  assert.equal(reviewDefaultPaint.activityIcon.color, 'rgb(70, 73, 74)', '足迹图标不强制使用主题色；改用中性 ink-soft');
+  assert.equal(reviewDefaultPaint.activityIcon.backgroundColor, 'rgb(242, 242, 243)', '足迹图标底应为中性浅灰而非主题色浅底');
+  assert.equal(reviewDefaultPaint.heroKicker.color, 'rgb(155, 62, 40)', '重读强调色应是单一赭棕');
+  assert.equal(reviewDefaultPaint.heroKicker.fontSize, 12);
+  assert.equal(reviewDefaultPaint.heroTitle.fontSize, 24, '重读本子标题与预览一致为 24px 无衬线');
+  assert.equal(reviewDefaultPaint.heroTitle.color, 'rgb(32, 33, 34)');
+  assert.equal(reviewDefaultPaint.heroNote.fontSize, 13);
+  assert.equal(reviewDefaultPaint.searchInput.fontSize, 13);
+  assert.equal(reviewDefaultPaint.activity.backgroundColor, 'rgb(255, 255, 255)');
+  assert.equal(reviewDefaultPaint.activity.backgroundImage, 'none');
+  assert.equal(reviewDefaultPaint.activity.borderRadius, '20px');
+  assert.equal(reviewDefaultPaint.activityTitle.fontSize, 17);
+  assert.equal(reviewDefaultPaint.activityCount.fontSize, 15);
+  assert.equal(reviewDefaultPaint.activityCaption.fontSize, 12.5);
+  assert.equal(reviewDefaultPaint.month.backgroundColor, 'rgb(255, 255, 255)', '月卡应是平铺白底而不是暖纸渐变卡');
+  assert.equal(reviewDefaultPaint.month.backgroundImage, 'none');
+  assert.equal(reviewDefaultPaint.month.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(reviewDefaultPaint.month.borderTopWidth, '1px');
+  assert.equal(reviewDefaultPaint.month.borderRadius, '14px');
+  assert.equal(reviewDefaultPaint.month.boxShadow, 'none', '月卡不应保留旧重投影');
+  assert.equal(reviewDefaultPaint.monthNumber.fontSize, 30, '重读月数字应与预览一致为 30px 无衬线');
+  assert.equal(reviewDefaultPaint.monthMeta.fontSize, 12);
+  assert.equal(reviewDefaultPaint.emptyMonth.borderTopStyle, 'dashed');
+  assert.equal(reviewDefaultPaint.emptyMonth.backgroundColor, 'rgb(251, 251, 251)');
+  assert.equal(reviewDefaultPaint.emptyMonth.opacity, '1');
+  assert.deepEqual(reviewDefaultPaint.gradients, [], '重读页不应残留旧背景渐变');
+  assert.deepEqual(reviewDefaultPaint.warmBackgrounds, [], '重读页不应残留暖色背景');
+  pass('重读页默认状态与静态预览一致：白纸细线、赭棕单一强调、24px 本子标题、17px 足迹标题、30px 月数字、12px 说明，无暖纸渐变或暖色卡片');
   assert.equal(await desktopPage.locator('.year-card').count(), 0);
   const decemberCard = desktopPage.locator('.month-card[aria-controls="month-days-2026-12"]');
   await decemberCard.waitFor();
@@ -812,6 +1157,45 @@ try {
     focusedDayCardBox.top >= 0 && focusedDayCardBox.bottom <= focusedDayCardBox.viewport,
     `聚焦后的日卡应完整进入视口：${JSON.stringify(focusedDayCardBox)}`
   );
+  const reviewOpenPaint = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopColor: style.borderTopColor,
+        borderTopWidth: style.borderTopWidth,
+        borderRadius: style.borderTopLeftRadius,
+        boxShadow: style.boxShadow
+      };
+    };
+    return {
+      selectedMonth: pick('.month-card[aria-expanded="true"]'),
+      panelHeading: pick('.month-days-heading strong'),
+      dayCard: pick('.day-card'),
+      dayNumber: pick('.day-card-date strong'),
+      dayWeekday: pick('.day-card-date small'),
+      dayMeta: pick('.day-card-meta'),
+      daySnippet: pick('.day-card-snippet')
+    };
+  });
+  assert.equal(reviewOpenPaint.selectedMonth.backgroundColor, 'rgb(251, 241, 235)', '选中的月份应是轻赭棕底');
+  assert.equal(reviewOpenPaint.selectedMonth.backgroundImage, 'none');
+  assert.equal(reviewOpenPaint.selectedMonth.borderTopColor, 'rgba(155, 62, 40, 0.42)');
+  assert.equal(reviewOpenPaint.panelHeading.fontSize, 14);
+  assert.equal(reviewOpenPaint.dayCard.backgroundColor, 'rgb(255, 255, 255)');
+  assert.equal(reviewOpenPaint.dayCard.backgroundImage, 'none');
+  assert.equal(reviewOpenPaint.dayCard.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(reviewOpenPaint.dayCard.borderRadius, '14px');
+  assert.equal(reviewOpenPaint.dayCard.boxShadow, 'none');
+  assert.equal(reviewOpenPaint.dayNumber.fontSize, 28, '展开后的日数字应为 28px 无衬线');
+  assert.equal(reviewOpenPaint.dayWeekday.fontSize, 12);
+  assert.equal(reviewOpenPaint.dayMeta.fontSize, 12);
+  assert.equal(reviewOpenPaint.daySnippet.fontSize, 13.5, '日卡摘要应与预览一致为 13.5px');
+  pass('重读页展开月份与静态预览一致：选中月卡为赭棕浅底描边，日卡白底细线无投影，日数字 28px、摘要 13.5px、说明 12px');
   pass('重读页的月份默认收起为月卡；只有一年时不显示年卡，点击月份展开日卡并自动聚焦到第一张日卡');
   assert.ok((await desktopPage.locator('.day-card').count()) >= 1);
   const dayCardText = await desktopPage.locator('.day-card').first().innerText();
@@ -823,15 +1207,89 @@ try {
   await desktopPage.locator('.search-result-card').waitFor();
   assert.equal(await desktopPage.locator('.search-result-card').count(), 1);
   assert.match(await desktopPage.locator('.search-result-card').innerText(), /离线时买的奶茶/);
+  const reviewSearchPaint = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopWidth: style.borderTopWidth,
+        borderBottomWidth: style.borderBottomWidth,
+        borderBottomColor: style.borderBottomColor,
+        borderRadius: style.borderTopLeftRadius,
+        boxShadow: style.boxShadow
+      };
+    };
+    return {
+      heading: pick('.section-heading h2'),
+      card: pick('.search-result-card'),
+      date: pick('.search-result-date'),
+      text: pick('.search-result-text'),
+      mark: pick('.search-result-text mark')
+    };
+  });
+  assert.equal(reviewSearchPaint.heading.fontSize, 17);
+  assert.equal(reviewSearchPaint.card.backgroundColor, 'rgba(0, 0, 0, 0)', '搜索结果应改为扁平细线行，不再是暖色卡片');
+  assert.equal(reviewSearchPaint.card.backgroundImage, 'none');
+  assert.equal(reviewSearchPaint.card.borderTopWidth, '0px');
+  assert.equal(reviewSearchPaint.card.borderBottomWidth, '1px');
+  assert.equal(reviewSearchPaint.card.borderBottomColor, 'rgb(242, 242, 243)');
+  assert.equal(reviewSearchPaint.card.borderRadius, '0px');
+  assert.equal(reviewSearchPaint.card.boxShadow, 'none');
+  assert.equal(reviewSearchPaint.date.fontSize, 12);
+  assert.equal(reviewSearchPaint.text.fontSize, 13.5);
+  assert.equal(reviewSearchPaint.mark.backgroundColor, 'rgb(246, 232, 223)', '搜索命中应使用浅赭棕底色而不是旧暖黄');
+  pass('重读页搜索结果为无边框细线行，正文 13.5px，命中词使用浅赭棕底而不是旧暖黄高亮');
   await desktopPage.locator('.search-result-card').click();
   await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   assert.match(await desktopPage.locator('.timeline').innerText(), /离线时买的奶茶/);
-  await desktopPage.locator('.timeline-card.is-search-hit mark').filter({ hasText: '奶茶' }).waitFor();
+  await desktopPage.locator('.timeline-card.is-search-hit .entry-body mark').filter({ hasText: '奶茶' }).first().waitFor();
   await desktopPage.goBack();
   await desktopPage.getByPlaceholder('搜一个词，回到那一天…').waitFor();
   assert.equal(await desktopPage.getByPlaceholder('搜一个词，回到那一天…').inputValue(), '奶茶');
   await desktopPage.getByPlaceholder('搜一个词，回到那一天…').fill('');
   pass('重读页按天归档，可搜索原文并回到发生的那一天');
+
+  await desktopPage.setViewportSize({ width: 900, height: 1000 });
+  await desktopPage.waitForTimeout(150);
+  const compactReviewType = await desktopPage.evaluate(() => {
+    const size = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
+    const radius = (selector) => getComputedStyle(document.querySelector(selector)).borderTopLeftRadius;
+    return {
+      heroTitle: size('.review-hero h2'),
+      heroNote: size('.review-hero p'),
+      activityTitle: size('.activity-title h2'),
+      activityCount: size('.activity-summary strong'),
+      monthNumber: size('.month-card:not(.is-empty) .month-card-date strong'),
+      heroRadius: radius('.review-hero'),
+      activityRadius: radius('.activity-card')
+    };
+  });
+  assert.deepEqual(compactReviewType, {
+    heroTitle: 20,
+    heroNote: 12.5,
+    activityTitle: 16,
+    activityCount: 14,
+    monthNumber: 27,
+    heroRadius: '16px',
+    activityRadius: '16px'
+  }, '900px 及以下重读页应与静态预览使用同一套紧凑字号与圆角');
+  await desktopPage.locator('.month-card[aria-controls="month-days-2026-12"]').click();
+  await desktopPage.locator('.day-card').first().waitFor();
+  const compactReviewExpanded = await desktopPage.evaluate(() => ({
+    dayNumber: parseFloat(getComputedStyle(document.querySelector('.day-card-date strong')).fontSize),
+    daySnippet: parseFloat(getComputedStyle(document.querySelector('.day-card-snippet')).fontSize),
+    dayMeta: parseFloat(getComputedStyle(document.querySelector('.day-card-meta')).fontSize),
+    panelHeading: parseFloat(getComputedStyle(document.querySelector('.month-days-heading strong')).fontSize)
+  }));
+  assert.deepEqual(compactReviewExpanded, { dayNumber: 25, daySnippet: 13, dayMeta: 12, panelHeading: 13.5 }, '900px 展开日卡字号应与预览一致');
+  await desktopPage.locator('.month-card[aria-controls="month-days-2026-12"]').click();
+  await desktopPage.setViewportSize({ width: 1440, height: 1000 });
+  await desktopPage.waitForTimeout(100);
+  pass('900px 断点下重读页切换到紧凑档：本子标题 20px、足迹标题 16px、月数字 27px、日数字 25px、摘要 13px，纸页圆角 16px');
 
   console.log('\n[7] Markdown 链接与购物平台快捷输入');
   await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
@@ -1001,35 +1459,49 @@ try {
   );
   await desktopPage.locator('.composer-card button[type="submit"]').click();
   await toast(desktopPage, '已保存在本机');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   const shoppingCard = desktopPage.locator('.timeline-item').filter({ hasText: '买@牙膏x2(¥18.80)' });
   await shoppingCard.waitFor();
-  assert.equal(await shoppingCard.locator('.inline-tag').filter({ hasText: '京东' }).count(), 1);
+  assert.equal(await shoppingCard.locator('.entry-body .inline-tag').filter({ hasText: '京东' }).count(), 1);
   await noHorizontalOverflow(desktopPage, '电脑端加入购物助手后');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('购物助手预览随数量、金额实时更新，按当前光标所在行插入 [京东] 买@牙膏x2(¥18.80)');
 
   await desktopPage.locator('#items-input').fill('读@[链接示例](https://example.com/a)');
   await desktopPage.locator('.composer-card button[type="submit"]').click();
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  const linkedCard = desktopPage.locator('.timeline-item').filter({ hasText: '链接示例' });
+  await linkedCard.locator('.agenda-row').click();
   await desktopPage.locator('.timeline-item a.inline-link').waitFor();
-  const linkedCard = desktopPage.locator('.timeline-item').filter({ has: desktopPage.locator('a.inline-link') });
   assert.equal(await linkedCard.locator('a.inline-link').innerText(), '链接示例');
   assert.equal(await linkedCard.locator('a.inline-link').getAttribute('href'), 'https://example.com/a');
   assert.equal(await linkedCard.locator('a.inline-link').getAttribute('rel'), 'noopener noreferrer');
-  await linkedCard.getByRole('button', { name: /改文字/ }).click();
+  await linkedCard.locator('.agenda-menu-button').click();
+  await linkedCard.getByRole('menuitem', { name: /改文字/ }).click();
   const linkEditForm = desktopPage.locator('.edit-form');
   assert.equal(await linkEditForm.locator('textarea').first().inputValue(), '读@[链接示例](https://example.com/a)');
   await linkEditForm.locator('.edit-actions .soft-button').click();
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('时间线把 Markdown 链接显示成安全可点击的文字，编辑时仍保留原始语法');
 
   await desktopPage.locator('#items-input').fill('时间7:00--8:00，`--`原样，正文---结束');
   await desktopPage.locator('.composer-card button[type="submit"]').click();
   await toast(desktopPage, '已保存在本机');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   const dashCard = desktopPage.locator('.timeline-item').filter({ hasText: '正文' });
+  await dashCard.locator('.agenda-row').click();
   await dashCard.locator('.entry-items li').waitFor();
   const dashRendered = await dashCard.locator('.entry-items li').innerText();
   assert.ok(dashRendered.includes('7:00–8:00'), `-- 应显示为 Typora 的 en dash：${dashRendered}`);
   assert.ok(dashRendered.includes('正文—结束'), `--- 应显示为 Typora 的 em dash：${dashRendered}`);
-  assert.equal(await dashCard.locator('.inline-code').innerText(), '--');
-  await dashCard.getByRole('button', { name: /改文字/ }).click();
+  assert.equal(await dashCard.locator('.entry-body .inline-code').innerText(), '--');
+  await dashCard.locator('.agenda-menu-button').click();
+  await dashCard.getByRole('menuitem', { name: /改文字/ }).click();
   assert.equal(
     await dashCard.locator('.edit-form textarea').first().inputValue(),
     '时间7:00--8:00，`--`原样，正文---结束'
@@ -1147,6 +1619,77 @@ try {
   assert.equal(await legacyView.locator('a.inline-link').getAttribute('href'), 'https://example.com/item');
   assert.equal(await legacyView.locator('.inline-tag').filter({ hasText: '淘宝' }).count(), 1);
   assert.equal(await legacyView.locator('.location-badge').filter({ hasText: '某地' }).count(), 1);
+  const legacyPaint = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        fontFamily: style.fontFamily,
+        fontWeight: style.fontWeight,
+        lineHeight: parseFloat(style.lineHeight),
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopColor: style.borderTopColor,
+        borderTopStyle: style.borderTopStyle,
+        borderBottomColor: style.borderBottomColor,
+        borderBottomStyle: style.borderBottomStyle,
+        borderRadius: style.borderTopLeftRadius,
+        boxShadow: style.boxShadow
+      };
+    };
+    const leftovers = { gradients: [], warmBackgrounds: [], shadows: [] };
+    for (const element of document.querySelectorAll('.legacy-document, .legacy-document *')) {
+      const style = getComputedStyle(element);
+      if (style.backgroundImage !== 'none') leftovers.gradients.push(String(element.className));
+      const match = style.backgroundColor.match(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/);
+      if (match) {
+        const alpha = match[4] === undefined ? 1 : Number(match[4]);
+        if (
+          alpha > 0
+          && Number(match[1]) > Number(match[2]) + 6
+          && Number(match[1]) > Number(match[3]) + 6
+          && !element.closest('.location-badge, .inline-tag')
+        ) {
+          leftovers.warmBackgrounds.push(String(element.className));
+        }
+      }
+      if (style.boxShadow !== 'none') leftovers.shadows.push(String(element.className));
+    }
+    return {
+      doc: pick('.legacy-document'),
+      head: pick('.legacy-document-head'),
+      title: pick('.legacy-document-head h3'),
+      time: pick('.legacy-time'),
+      content: pick('.legacy-content'),
+      badge: pick('.legacy-location .location-badge'),
+      footer: pick('.legacy-document-footer'),
+      deleteButton: pick('.legacy-delete-button'),
+      leftovers
+    };
+  });
+  assert.equal(legacyPaint.doc.backgroundColor, 'rgb(250, 250, 250)', '历史原稿应改为浅灰中性纸面而不是旧暖米色');
+  assert.equal(legacyPaint.doc.backgroundImage, 'none', '历史原稿不应残留旧渐变');
+  assert.equal(legacyPaint.doc.borderTopColor, 'rgb(231, 232, 233)', '历史原稿应使用中性细线');
+  assert.equal(legacyPaint.doc.borderTopStyle, 'solid');
+  assert.equal(legacyPaint.doc.borderRadius, '14px');
+  assert.equal(legacyPaint.doc.boxShadow, 'none');
+  assert.equal(legacyPaint.head.borderBottomStyle, 'solid');
+  assert.equal(legacyPaint.head.borderBottomColor, 'rgb(231, 232, 233)');
+  assert.equal(legacyPaint.title.fontSize, 18, '原稿标题字号保持 18px，不因换色而改变');
+  assert.ok(legacyPaint.title.fontFamily.includes('Noto Serif SC'), '原稿标题保留衬线声线');
+  assert.equal(legacyPaint.time.fontSize, 17, '原稿时间标题字号保持 17px');
+  assert.equal(legacyPaint.content.fontSize, 14, '原稿正文字号保持 14px');
+  assert.equal(legacyPaint.content.lineHeight, 25.9);
+  assert.equal(legacyPaint.badge.fontSize, 12);
+  assert.equal(legacyPaint.badge.backgroundColor, 'rgba(235, 227, 224, 0.58)');
+  assert.equal(legacyPaint.badge.borderRadius, '99px');
+  assert.equal(legacyPaint.footer.borderTopStyle, 'solid');
+  assert.equal(legacyPaint.deleteButton.fontSize, 12);
+  assert.deepEqual(legacyPaint.leftovers, { gradients: [], warmBackgrounds: [], shadows: [] }, '历史原稿内部不应残留渐变、暖色背景或投影');
+  pass('历史原稿统一到中性纸面：浅灰底 + 中性细线 + 无投影、无渐变，保留 18/17/14px 衬线原稿字号与只读结构');
   await legacyView.locator('.inline-attachment').filter({ hasText: '本地附件' }).click();
   await legacyView.locator('.attachment-error').waitFor();
   assert.match(await legacyView.locator('.attachment-error').innerText(), /重新选择一次 Lifelogs 文件夹/);
@@ -1168,6 +1711,14 @@ try {
   assert.match(await legacyResult.innerText(), /历史原稿/);
   await legacyResult.click();
   await desktopPage.locator('.legacy-document').waitFor();
+  await desktopPage.locator('.legacy-document mark').first().waitFor();
+  const legacyHitPaint = await desktopPage.locator('.legacy-document mark').first().evaluate((mark) => {
+    const style = getComputedStyle(mark);
+    return { text: mark.textContent, backgroundColor: style.backgroundColor, color: style.color };
+  });
+  assert.equal(legacyHitPaint.text, '原文原样');
+  assert.equal(legacyHitPaint.backgroundColor, 'rgb(246, 232, 223)', '原稿搜索命中应使用浅赭棕底而不是旧暖黄');
+  pass('历史原稿的搜索命中高亮改为浅赭棕底，不再是旧暖黄色');
   assert.match(desktopPage.url(), /#\/today\/2026-12-24$/);
   await desktopPage.goBack();
   await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
@@ -1205,6 +1756,43 @@ try {
   await page.screenshot({ path: path.join(RESULTS, 'mobile-activity.png'), fullPage: true });
   pass('电脑与手机都没有因活力图产生页面级横向溢出');
 
+  const mobileReviewPaint = await page.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderRadius: style.borderTopLeftRadius,
+        display: style.display,
+        minHeight: style.minHeight
+      };
+    };
+    return {
+      hero: pick('.review-hero'),
+      heroTitle: pick('.review-hero h2'),
+      heroNote: pick('.review-hero p'),
+      activityTitle: pick('.activity-title h2'),
+      monthNumber: pick('.month-card:not(.is-empty) .month-card-date strong'),
+      month: pick('.month-card:not(.is-empty)'),
+      filterMobile: pick('.review-filter-mobile')
+    };
+  });
+  assert.equal(mobileReviewPaint.hero.backgroundColor, 'rgb(255, 255, 255)');
+  assert.equal(mobileReviewPaint.hero.backgroundImage, 'none');
+  assert.equal(mobileReviewPaint.hero.borderRadius, '16px');
+  assert.equal(mobileReviewPaint.heroTitle.fontSize, 20);
+  assert.equal(mobileReviewPaint.heroNote.fontSize, 12.5);
+  assert.equal(mobileReviewPaint.activityTitle.fontSize, 16);
+  assert.equal(mobileReviewPaint.monthNumber.fontSize, 26);
+  assert.equal(mobileReviewPaint.month.borderRadius, '12px');
+  assert.ok(['inline-flex', 'flex'].includes(mobileReviewPaint.filterMobile.display), '手机端筛选按钮应可见（Chromium 会把 inline-flex 的计算值规范成 flex）');
+  assert.equal(mobileReviewPaint.filterMobile.minHeight, '44px');
+  assert.equal(mobileReviewPaint.filterMobile.fontSize, 13);
+  pass('手机重读页与静态预览一致：白纸圆角 16px，本子标题 20px、足迹标题 16px、月数字 26px，筛选按钮保持 44px 触控高度');
+
   await page.locator('.review-filter-mobile').click();
   const filterSheet = page.locator('#review-filter-sheet');
   await filterSheet.waitFor();
@@ -1213,6 +1801,38 @@ try {
     await page.evaluate(() => document.activeElement?.getAttribute('aria-label')),
     '关闭筛选'
   );
+  const mobileSheetPaint = await page.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopColor: style.borderTopColor,
+        borderRadius: style.borderTopLeftRadius,
+        opacity: style.opacity
+      };
+    };
+    return {
+      sheet: pick('.filter-sheet'),
+      title: pick('.filter-sheet-head h2'),
+      select: pick('.filter-sheet-field select'),
+      primary: pick('.filter-sheet-actions .primary-button'),
+      clear: pick('.filter-sheet-actions .text-button')
+    };
+  });
+  assert.equal(mobileSheetPaint.sheet.backgroundColor, 'rgb(255, 255, 255)', '手机筛选面板应使用白纸底，不再是暖色卡片');
+  assert.equal(mobileSheetPaint.sheet.backgroundImage, 'none');
+  assert.equal(mobileSheetPaint.sheet.borderRadius, '18px', '手机筛选面板顶部应为 18px 圆角');
+  assert.equal(mobileSheetPaint.sheet.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(mobileSheetPaint.title.fontSize, 19, '手机筛选标题应为 19px 无衬线');
+  assert.equal(mobileSheetPaint.select.backgroundColor, 'rgb(250, 250, 250)');
+  assert.equal(mobileSheetPaint.select.fontSize, 14);
+  assert.equal(mobileSheetPaint.primary.backgroundColor, 'rgb(155, 62, 40)', '筛选确认按钮应使用赭棕强调色');
+  assert.equal(mobileSheetPaint.primary.opacity, '1');
+  assert.equal(mobileSheetPaint.clear.opacity, '0.65', '没有筛选条件时清除按钮应处于禁用状态');
   await page.screenshot({ path: path.join(RESULTS, 'mobile-filter-sheet.png') });
   await page.keyboard.press('Escape');
   await filterSheet.waitFor({ state: 'hidden' });
@@ -1228,9 +1848,58 @@ try {
   await filterSheet.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('.review-active-filter').count(), 1);
   assert.equal(await page.locator('.review-filter-count').innerText(), '1');
+  const mobileActiveFilterPaint = await page.evaluate(() => {
+    const chip = getComputedStyle(document.querySelector('.review-active-filter'));
+    const count = getComputedStyle(document.querySelector('.review-filter-count'));
+    return {
+      chipBackground: chip.backgroundColor,
+      chipColor: chip.color,
+      chipBorder: chip.borderTopColor,
+      chipRadius: chip.borderTopLeftRadius,
+      countBackground: count.backgroundColor,
+      countColor: count.color
+    };
+  });
+  assert.equal(mobileActiveFilterPaint.chipBackground, 'rgb(245, 225, 215)', '已选筛选条件应为浅赭棕标签');
+  assert.equal(mobileActiveFilterPaint.chipColor, 'rgb(128, 48, 25)');
+  assert.equal(mobileActiveFilterPaint.chipBorder, 'rgba(155, 62, 40, 0.24)');
+  assert.equal(mobileActiveFilterPaint.chipRadius, '99px');
+  assert.equal(mobileActiveFilterPaint.countBackground, 'rgb(155, 62, 40)', '手机筛选数量徽标应为赭棕');
+  assert.equal(mobileActiveFilterPaint.countColor, 'rgb(255, 255, 255)');
   await page.locator('.review-active-filter').click();
   assert.equal(await page.locator('.review-filter-count').count(), 0);
   pass('手机重读把筛选收进底部面板，Esc 关闭并返回焦点，已选条件用标签展示并可一键清除');
+  pass('手机重读筛选面板与预览一致：白底 18px 圆角、赭棕确认按钮、禁用态清除按钮与浅赭棕已选标签');
+
+  await page.locator('.month-card[aria-controls="month-days-2026-12"]').click();
+  await page.locator('.day-card').first().waitFor();
+  await page.waitForTimeout(450);
+  const mobileExpandedPaint = await page.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        backgroundColor: style.backgroundColor,
+        borderRadius: style.borderTopLeftRadius
+      };
+    };
+    return {
+      selectedMonth: pick('.month-card[aria-expanded="true"]'),
+      dayNumber: pick('.day-card-date strong'),
+      dayMeta: pick('.day-card-meta'),
+      daySnippet: pick('.day-card-snippet')
+    };
+  });
+  assert.equal(mobileExpandedPaint.selectedMonth.backgroundColor, 'rgb(251, 241, 235)');
+  assert.equal(mobileExpandedPaint.selectedMonth.borderRadius, '12px');
+  assert.equal(mobileExpandedPaint.dayNumber.fontSize, 24, '手机展开日卡数字应为 24px');
+  assert.equal(mobileExpandedPaint.dayMeta.fontSize, 12);
+  assert.equal(mobileExpandedPaint.daySnippet.fontSize, 13, '手机日卡摘要应为 13px');
+  await page.screenshot({ path: path.join(RESULTS, 'mobile-review-expanded.png'), fullPage: true });
+  await page.locator('.month-card[aria-controls="month-days-2026-12"]').click();
+  pass('手机重读展开月份与预览一致：选中月卡浅赭棕底、日卡白底细线，日数字 24px、摘要 13px');
 
   console.log('\n[8b] 删除历史原稿');
   await desktopPage.goto(`${BASE}#/today/2026-12-24`, { waitUntil: 'networkidle' });
@@ -1261,7 +1930,7 @@ try {
   assert.equal(await desktopPage.evaluate(() => window.__tabMarker), 'still-the-same-tab');
   await peerPage.locator('#items-input').fill('第二个标签页接着写的');
   await peerPage.locator('.composer-card button[type="submit"]').click();
-  await peerPage.locator('.timeline-stack > li').filter({ hasText: '第二个标签页接着写的' }).waitFor();
+  await toast(peerPage, '已保存在本机');
   await desktopPage.locator('.timeline-item').filter({ hasText: '第二个标签页接着写的' }).waitFor();
   assert.match(desktopPage.url(), /#\/today\/\d{4}-\d{2}-\d{2}$/);
   await peerPage.close();
@@ -1281,21 +1950,26 @@ try {
   await desktopPage.locator('#background-input').fill('AI 生成完成');
   await desktopPage.locator('.composer-card button[type="submit"]').click();
   await toast(desktopPage, '此刻');
-  const waitingCard = desktopPage.locator('.timeline-item').filter({ hasText: 'AI 生成完成' }).first();
-  await waitingCard.waitFor();
-  assert.match(await waitingCard.locator('.entry-background').innerText(), /正在等待：AI 生成完成/);
-  assert.match(await waitingCard.locator('.mode-badge').first().innerText(), /^此刻$/);
   await desktopPage.locator('.background-dock').waitFor();
   assert.match(await desktopPage.locator('.background-dock').innerText(), /正在等待/);
   assert.match(await desktopPage.locator('.background-dock').innerText(), /AI 生成完成/);
   await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-waiting-background.png'), fullPage: true });
   await desktopPage.locator('.background-dock-stop').click();
   await toast(desktopPage, '结束等待已记入');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  const waitingCard = desktopPage.locator('.timeline-item').filter({ hasText: 'AI 生成完成' }).first();
+  await waitingCard.waitFor();
+  await waitingCard.locator('.agenda-row').click();
+  assert.match(await waitingCard.locator('.entry-background').innerText(), /正在等待：AI 生成完成/);
+  assert.match(await waitingCard.locator('.agenda-row-mode').innerText(), /^此刻$/);
   const stoppedWait = desktopPage.locator('.timeline-item').filter({ hasText: '结束等待：AI 生成完成' });
   await stoppedWait.waitFor();
   assert.equal(await desktopPage.locator('.background-dock').count(), 0);
   assert.equal(await desktopPage.locator('.timeline-item').filter({ hasText: '结束背景播放：AI 生成完成' }).count(), 0);
   pass('等待可以像背景一样常驻并用准确时刻记下；界面、时间线与结束记录都使用“正在等待 / 结束等待”，不混成播放');
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await desktopPage.reload({ waitUntil: 'networkidle' });
   await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await desktopPage.locator('.mode-tab-now').click();
@@ -1424,7 +2098,7 @@ try {
   pass('开始模式在 1180px 窄桌面下标题、买一笔、常写、链接保持同一行，不再把标题或链接挤到第二行');
   pass('桌面与平板宽度的记事区加高到约 178px');
 
-  console.log('\n[14] 标题对齐、今日与重读回退、同步时间与设备');
+  console.log('\n[14] 标题层级、今日清爽单页、同步时间与设备');
   const readHeading = async (navLabel, headingText) => {
     await desktopPage.locator('.side-nav-item').filter({ hasText: navLabel }).click();
     await desktopPage.locator('h1').filter({ hasText: headingText }).waitFor();
@@ -1449,7 +2123,6 @@ try {
   };
   const captureHeading = await readHeading('落笔', '此刻，写下来。');
   for (const [label, headingText] of [
-    ['今日', '一天，就是一页。'],
     ['重读', '重读，是另一半。'],
     ['设置', '让它一直在你手里。']
   ]) {
@@ -1464,6 +2137,20 @@ try {
 
   await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
   await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  const compactTodayHeading = await desktopPage.locator('.today-view .view-heading h1').evaluate((title) => ({
+    fontSize: parseFloat(getComputedStyle(title).fontSize),
+    hasEyebrow: Boolean(title.closest('.view-heading').querySelector('.eyebrow')),
+    eyebrowText: title.closest('.view-heading').querySelector('.eyebrow')?.textContent?.trim() ?? '',
+    eyebrowDisplay: title.closest('.view-heading').querySelector('.eyebrow')
+      ? getComputedStyle(title.closest('.view-heading').querySelector('.eyebrow')).display
+      : 'none',
+    hasDescription: Boolean(title.closest('.view-heading').querySelector('p'))
+  }));
+  assert.ok(Math.abs(compactTodayHeading.fontSize - 30) < 0.1, `今日页标题应为 30px：${JSON.stringify(compactTodayHeading)}`);
+  assert.equal(compactTodayHeading.hasEyebrow, true, '今日页应恢复英文眉题');
+  assert.equal(compactTodayHeading.eyebrowText, 'ONE DAY, ONE PAGE');
+  assert.notEqual(compactTodayHeading.eyebrowDisplay, 'none');
+  assert.equal(compactTodayHeading.hasDescription, false, '今日页使用单行标题，说明收进页面信息里，不和日期重复');
   const revertedToday = await desktopPage.evaluate(() => ({
     items: document.querySelectorAll('.today-paper .timeline-item').length,
     peeks: document.querySelectorAll('.today-paper .timeline-peek').length,
@@ -1471,36 +2158,25 @@ try {
   }));
   assert.ok(revertedToday.items >= 2 && revertedToday.cards === revertedToday.items, `今日页应恢复完整时间线卡片：${JSON.stringify(revertedToday)}`);
   assert.equal(revertedToday.peeks, 0, '今日页不应再出现折叠节点');
-  const dayGlance = await desktopPage.evaluate(() => {
-    const items = [...document.querySelectorAll('.day-glance-item')];
+  assert.equal(await desktopPage.locator('.day-glance').count(), 0);
+  const flatToday = await desktopPage.locator('.today-paper .timeline-card').first().evaluate((card) => {
+    const style = getComputedStyle(card);
     return {
-      count: items.length,
-      visibleDetailCards: document.querySelectorAll('.today-paper .timeline-item').length,
-      allHaveTime: items.every((item) => /\d{2}:\d{2}/.test(item.querySelector('.day-glance-time')?.textContent ?? '')),
-      allHaveThing: items.every((item) => Boolean(item.querySelector('.day-glance-thing')?.textContent?.trim())),
-      range: document.querySelector('.day-glance-range')?.textContent?.trim() ?? ''
+      backgroundColor: style.backgroundColor,
+      borderLeftWidth: style.borderLeftWidth,
+      borderBottomWidth: style.borderBottomWidth,
+      borderRadius: style.borderRadius,
+      boxShadow: style.boxShadow,
+      columns: getComputedStyle(card.closest('.timeline')).columnCount
     };
   });
-  assert.ok(dayGlance.count > dayGlance.visibleDetailCards, `今日速览应覆盖整天所有记录，而不是只列出当前分页：${JSON.stringify(dayGlance)}`);
-  assert.equal(dayGlance.allHaveTime, true);
-  assert.equal(dayGlance.allHaveThing, true);
-  assert.match(dayGlance.range, /^\d{2}:\d{2} — \d{2}:\d{2}$/);
-  const firstGlance = desktopPage.locator('.day-glance-item').first();
-  const glanceThing = await firstGlance.locator('.day-glance-thing').first().innerText();
-  await firstGlance.click();
-  await desktopPage.waitForFunction(() => {
-    const hit = document.querySelector('.timeline-card.is-search-hit');
-    return hit !== null && document.activeElement === hit;
-  });
-  const glanceHit = desktopPage.locator('.timeline-card.is-search-hit');
-  assert.match(await glanceHit.innerText(), new RegExp(glanceThing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  await desktopPage.waitForFunction(() => {
-    const card = document.querySelector('.timeline-card.is-search-hit');
-    if (!card) return false;
-    const rect = card.getBoundingClientRect();
-    return rect.bottom > 0 && rect.top < window.innerHeight;
-  });
-  pass('今日页顶部新增“今天，做了什么”速览：覆盖全天全部节点（不受详情分页限制），每条显示时刻、模式和事项；点击速览会把焦点与高亮移到对应完整记录');
+  assert.equal(flatToday.backgroundColor, 'rgba(0, 0, 0, 0)', `今日记录不应是有独立底色的卡片：${JSON.stringify(flatToday)}`);
+  assert.equal(flatToday.borderLeftWidth, '0px');
+  assert.equal(flatToday.borderBottomWidth, '1px');
+  assert.equal(flatToday.borderRadius, '0px');
+  assert.equal(flatToday.boxShadow, 'none');
+  assert.equal(flatToday.columns, 'auto', '今日页应使用单列连续日程，而不是多栏文章排版');
+  pass('今日页取消每笔记录独立卡片，改为一页连续日程：无独立底色、圆角或阴影，只用时段分隔与细线区分时间节点');
 
   await desktopPage.locator('.side-nav-item').filter({ hasText: '重读' }).click();
   await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
@@ -1537,7 +2213,153 @@ try {
   assert.equal(await currentSyncDevice.getAttribute('title'), 'local-device');
   await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-sync-meta.png'), fullPage: false });
 
-  pass('今日页恢复完整卡片时间线，重读页恢复原来的空月卡；四个页面标题同字号同边线同排版；设置页显示上次同步时间、本机与远端同步设备');
+  pass('落笔、重读、设置标题同字号同边线，今日页采用 30px 标题、英文眉题和简约日程；重读保留原月卡高度；设置页显示上次同步时间、本机与远端同步设备');
+
+  const settingsPaint = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        fontFamily: style.fontFamily,
+        fontWeight: style.fontWeight,
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        borderTopColor: style.borderTopColor,
+        borderRadius: style.borderTopLeftRadius,
+        boxShadow: style.boxShadow
+      };
+    };
+    return {
+      card: pick('.settings-card'),
+      icon: pick('.settings-icon'),
+      title: pick('.settings-card h2'),
+      description: pick('.settings-card-head p'),
+      jump: pick('.settings-jump-nav button'),
+      input: pick('#device-name'),
+      save: pick('#settings-preferences .primary-button'),
+      soft: pick('.legacy-import-actions .soft-button'),
+      hint: pick('.settings-hint'),
+      code: pick('.settings-card code'),
+      gradients: [...document.querySelectorAll('.settings-view *')]
+        .filter((element) => getComputedStyle(element).backgroundImage !== 'none')
+        .map((element) => String(element.className))
+    };
+  });
+  assert.equal(settingsPaint.card.backgroundColor, 'rgb(255, 255, 255)', '设置卡片应是白底细线纸面');
+  assert.equal(settingsPaint.card.backgroundImage, 'none', '设置卡片不应残留旧暖色渐变');
+  assert.equal(settingsPaint.card.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(settingsPaint.card.borderRadius, '20px');
+  assert.match(settingsPaint.card.boxShadow, /^rgba\(20, 20, 20, 0\.0\d+\) 0px 1px 2px 0px/, '设置卡片应使用与今日页一致的极轻中性投影');
+  assert.equal(settingsPaint.icon.color, 'rgb(70, 73, 74)', '设置图标不强制使用主题色；改用中性 ink-soft');
+  assert.equal(settingsPaint.icon.backgroundColor, 'rgb(242, 242, 243)', '设置图标底色统一为中性浅灰而非主题色浅底');
+  assert.ok(settingsPaint.title.fontFamily.includes('Microsoft YaHei UI'), '设置卡片标题应为无衬线');
+  assert.equal(settingsPaint.title.fontSize, 18);
+  assert.equal(settingsPaint.title.fontWeight, '600');
+  assert.equal(settingsPaint.description.fontSize, 12.5);
+  assert.equal(settingsPaint.jump.fontSize, 12.5);
+  assert.equal(settingsPaint.jump.backgroundColor, 'rgb(255, 255, 255)');
+  assert.equal(settingsPaint.input.fontSize, 13);
+  assert.equal(settingsPaint.input.backgroundColor, 'rgb(250, 250, 250)');
+  assert.equal(settingsPaint.input.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(settingsPaint.input.borderRadius, '9px');
+  assert.equal(settingsPaint.save.backgroundColor, 'rgb(155, 62, 40)', '设置主按钮应为赭棕主题色');
+  assert.equal(settingsPaint.save.color, 'rgb(255, 255, 255)');
+  assert.equal(settingsPaint.soft.backgroundColor, 'rgb(255, 255, 255)');
+  assert.equal(settingsPaint.soft.borderTopColor, 'rgb(231, 232, 233)');
+  assert.equal(settingsPaint.hint.fontSize, 12.5);
+  assert.ok(settingsPaint.code.fontSize >= 12, `设置内联代码保持不小于 12px：${settingsPaint.code.fontSize}`);
+  assert.deepEqual(settingsPaint.gradients, [], '设置页不应残留任何旧背景渐变');
+  pass('设置页与静态预览一致：白底细线卡片、统一中性浅灰图标与赭棕主按钮，卡片标题 18px 无衬线、说明 12.5px、输入 13px、无旧渐变');
+
+  await desktopPage.setViewportSize({ width: 1440, height: 1000 });
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await desktopPage.waitForTimeout(150);
+  await desktopPage.setViewportSize({ width: 900, height: 1000 });
+  await desktopPage.waitForTimeout(200);
+  const captureCompact = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return {
+        fontSize: parseFloat(style.fontSize),
+        borderRadius: style.borderTopLeftRadius,
+        padding: style.padding,
+        display: style.display
+      };
+    };
+    return {
+      composer: pick('.composer-card'),
+      title: pick('.draft-preview-head h2'),
+      paper: pick('.draft-paper'),
+      clock: pick('.big-clock')
+    };
+  });
+  assert.equal(captureCompact.composer.borderRadius, '16px');
+  assert.equal(captureCompact.composer.padding, '29px 28px 27px');
+  assert.equal(captureCompact.title.fontSize, 22);
+  assert.equal(captureCompact.paper.borderRadius, '16px');
+  assert.equal(captureCompact.clock.fontSize, 56);
+
+  await desktopPage.setViewportSize({ width: 390, height: 844 });
+  await desktopPage.waitForTimeout(200);
+  const captureNarrow = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return { fontSize: parseFloat(style.fontSize), borderRadius: style.borderTopLeftRadius, padding: style.padding, display: style.display };
+    };
+    const tool = document.querySelector('.inline-tool-button');
+    return {
+      composer: pick('.composer-card'),
+      title: pick('.draft-preview-head h2'),
+      intro: pick('.capture-heading > p'),
+      items: pick('#items-input'),
+      draftTime: pick('.draft-time'),
+      toolHeight: tool ? tool.getBoundingClientRect().height : 0
+    };
+  });
+  assert.equal(captureNarrow.composer.borderRadius, '16px');
+  assert.equal(captureNarrow.composer.padding, '20px 17px 16px');
+  assert.equal(captureNarrow.title.fontSize, 20);
+  assert.equal(captureNarrow.intro.display, 'none', '手机落笔沿用紧凑页头：说明收起');
+  assert.equal(captureNarrow.items.fontSize, 14);
+  assert.equal(captureNarrow.draftTime.fontSize, 24);
+  assert.ok(captureNarrow.toolHeight >= 44, `手机落笔工具按钮保持 44px 触控高度：${captureNarrow.toolHeight}`);
+
+  await desktopPage.setViewportSize({ width: 1440, height: 1000 });
+  await desktopPage.locator('.side-nav-item').filter({ hasText: '设置' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '让它一直在你手里。' }).waitFor();
+  await desktopPage.waitForTimeout(150);
+  await desktopPage.setViewportSize({ width: 390, height: 844 });
+  await desktopPage.waitForTimeout(200);
+  const settingsNarrow = await desktopPage.evaluate(() => {
+    const pick = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      return { fontSize: parseFloat(style.fontSize), borderRadius: style.borderTopLeftRadius, padding: style.padding };
+    };
+    const jump = document.querySelector('.settings-jump-nav button');
+    return {
+      card: pick('.settings-card'),
+      title: pick('.settings-card h2'),
+      input: pick('#device-name'),
+      jumpHeight: jump ? jump.getBoundingClientRect().height : 0
+    };
+  });
+  assert.equal(settingsNarrow.card.borderRadius, '16px');
+  assert.equal(settingsNarrow.card.padding, '20px 16px');
+  assert.equal(settingsNarrow.title.fontSize, 18);
+  assert.equal(settingsNarrow.input.fontSize, 13);
+  assert.ok(settingsNarrow.jumpHeight >= 44, `手机设置分区按钮保持 44px 触控高度：${settingsNarrow.jumpHeight}`);
+  await desktopPage.setViewportSize({ width: 1440, height: 1000 });
+  pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px');
 
   assert.deepEqual(errors, [], `浏览器出现错误：\n${errors.join('\n')}`);
   pass('全程没有控制台错误或未捕获异常');

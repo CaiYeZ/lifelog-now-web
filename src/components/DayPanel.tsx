@@ -1,12 +1,11 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type FormEvent
 } from 'react';
 import {
-  ArrowUpDown,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -27,7 +26,14 @@ import {
 } from '../domain/timeline';
 import { compareRevision } from '../domain/revisionDiff';
 import { applyTyporaSmartDashes } from '../domain/typography';
-import { formatClock, formatDateTime, formatDayTitle, relativeDayLabel, shiftDateKey } from '../domain/time';
+import {
+  formatClock,
+  formatDateTime,
+  formatDayTitle,
+  localPseudoDate,
+  relativeDayLabel,
+  shiftDateKey
+} from '../domain/time';
 import {
   BACKGROUND_KIND_LABEL,
   backgroundKindOf,
@@ -43,6 +49,22 @@ import { RichText } from './RichText';
 import type { ToastTone } from './Toast';
 
 const TIMELINE_PAGE_SIZE = 40;
+const AGENDA_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+function agendaPeriod(entry: Entry): string {
+  const hour = localPseudoDate(entry.observedAt, entry.offsetMinutes).getUTCHours();
+  if (hour < 5) return '凌晨';
+  if (hour < 12) return '上午';
+  if (hour < 18) return '下午';
+  return '晚上';
+}
+
+function agendaSummary(entry: Entry): string {
+  if (entry.items.length > 0) return entry.items.join(' · ');
+  return entry.background?.trim()
+    || entry.note.split(/\r?\n/).find((line) => line.trim())
+    || '（空记录）';
+}
 
 function ModeBadge({ mode }: { mode: LogMode }) {
   return (
@@ -120,25 +142,19 @@ export function DayPanel({
   todayKey,
   onDayChange,
   showToast,
-  compact = false,
   focusEntryId,
   highlightQuery = '',
-  order = 'asc',
-  onOrderChange,
-  stackedOverview = false
+  agendaMode = false
 }: {
   api: LifeLogApi;
   dayKey: string;
   todayKey: string;
   onDayChange: (key: string) => void;
   showToast: (message: string, tone?: ToastTone) => void;
-  compact?: boolean;
   focusEntryId?: string;
   highlightQuery?: string;
-  order?: 'asc' | 'desc';
-  onOrderChange?: (next: 'asc' | 'desc') => void;
-  /** Capture's right column: compact rows with the selected entry expanded in place. */
-  stackedOverview?: boolean;
+  /** Today: one scan-friendly agenda grouped by time of day. */
+  agendaMode?: boolean;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editItems, setEditItems] = useState('');
@@ -150,8 +166,8 @@ export function DayPanel({
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [timelineLimit, setTimelineLimit] = useState(TIMELINE_PAGE_SIZE);
-  const [overviewSelectedId, setOverviewSelectedId] = useState<string | null>(null);
-  const previousEntryCountRef = useRef(0);
+  const [agendaOpenId, setAgendaOpenId] = useState<string | null>(null);
+  const [agendaMenuId, setAgendaMenuId] = useState<string | null>(null);
 
   useEffect(() => {
     setEditingId(null);
@@ -159,8 +175,8 @@ export function DayPanel({
     setHistoryOpenId(null);
     setEditError(null);
     setTimelineLimit(TIMELINE_PAGE_SIZE);
-    previousEntryCountRef.current = 0;
-    setOverviewSelectedId(null);
+    setAgendaOpenId(null);
+    setAgendaMenuId(null);
   }, [dayKey]);
 
   const chronologicalDayEntries = useMemo(
@@ -168,8 +184,8 @@ export function DayPanel({
     [api.entries, dayKey]
   );
   const dayEntries = useMemo(
-    () => orderDayEntries(chronologicalDayEntries, order),
-    [chronologicalDayEntries, order]
+    () => orderDayEntries(chronologicalDayEntries, 'asc'),
+    [chronologicalDayEntries]
   );
   const previousLocationById = useMemo(
     () => chronologicalPreviousLocations(chronologicalDayEntries),
@@ -181,62 +197,6 @@ export function DayPanel({
   );
   const canGoNext = dayKey < todayKey;
   const visibleDayEntries = dayEntries.slice(0, timelineLimit);
-  const usesFullOverview = stackedOverview && compact;
-  const newestDayEntry = useMemo(() => {
-    let newest: Entry | null = null;
-    for (const entry of dayEntries) {
-      if (
-        !newest ||
-        entry.observedAt > newest.observedAt ||
-        (entry.observedAt === newest.observedAt && entry.createdAt > newest.createdAt)
-      ) {
-        newest = entry;
-      }
-    }
-    return newest;
-  }, [dayEntries]);
-  const overviewSelectedEntry = stackedOverview
-    ? dayEntries.find((entry) => entry.id === overviewSelectedId)
-      ?? (usesFullOverview ? newestDayEntry : dayEntries[0] ?? null)
-    : null;
-
-  useEffect(() => {
-    if (!stackedOverview) {
-      previousEntryCountRef.current = dayEntries.length;
-      return;
-    }
-    const previousCount = previousEntryCountRef.current;
-    const grew = dayEntries.length > previousCount;
-    previousEntryCountRef.current = dayEntries.length;
-    if (grew && (usesFullOverview || previousCount > 0)) {
-      setOverviewSelectedId(newestDayEntry?.id ?? null);
-      if (!usesFullOverview && newestDayEntry) {
-        const newestIndex = dayEntries.findIndex((entry) => entry.id === newestDayEntry.id);
-        if (newestIndex >= timelineLimit) {
-          setTimelineLimit(Math.ceil((newestIndex + 1) / TIMELINE_PAGE_SIZE) * TIMELINE_PAGE_SIZE);
-        }
-      }
-      return;
-    }
-    setOverviewSelectedId((current) =>
-      current && dayEntries.some((entry) => entry.id === current)
-        ? current
-        : (usesFullOverview ? newestDayEntry : dayEntries[0])?.id ?? null
-    );
-  }, [dayEntries, newestDayEntry, stackedOverview, timelineLimit, usesFullOverview]);
-
-  const lastFocusSelectionRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!stackedOverview || !focusEntryId) {
-      lastFocusSelectionRef.current = null;
-      return;
-    }
-    if (lastFocusSelectionRef.current === focusEntryId) return;
-    if (dayEntries.some((entry) => entry.id === focusEntryId)) {
-      lastFocusSelectionRef.current = focusEntryId;
-      setOverviewSelectedId(focusEntryId);
-    }
-  }, [dayEntries, focusEntryId, stackedOverview]);
 
   useEffect(() => {
     if (!focusEntryId) return;
@@ -245,6 +205,32 @@ export function DayPanel({
       setTimelineLimit(Math.ceil((targetIndex + 1) / TIMELINE_PAGE_SIZE) * TIMELINE_PAGE_SIZE);
     }
   }, [dayEntries, focusEntryId, timelineLimit]);
+
+  useEffect(() => {
+    if (!agendaMode || !focusEntryId) return;
+    setAgendaOpenId(focusEntryId);
+    setAgendaMenuId(null);
+  }, [agendaMode, focusEntryId]);
+
+  useEffect(() => {
+    if (!agendaMenuId) return;
+    const closeMenu = (event: PointerEvent) => {
+      if ((event.target as Element | null)?.closest('.agenda-menu')) return;
+      setAgendaMenuId(null);
+      setConfirmDeleteId(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setAgendaMenuId(null);
+      setConfirmDeleteId(null);
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeMenu);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [agendaMenuId]);
 
   useEffect(() => {
     if (!focusEntryId) return;
@@ -258,6 +244,8 @@ export function DayPanel({
   }, [dayEntries, dayKey, focusEntryId, timelineLimit]);
 
   const beginEdit = (entry: Entry) => {
+    setAgendaMenuId(null);
+    setConfirmDeleteId(null);
     setEditingId(entry.id);
     setEditItems(entry.items.join('\n'));
     setEditNote(entry.note);
@@ -324,6 +312,8 @@ export function DayPanel({
     try {
       await api.removeExisting(id);
       setConfirmDeleteId(null);
+      setAgendaMenuId(null);
+      setAgendaOpenId((current) => (current === id ? null : current));
       showToast('这一条已删除。');
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), 'error');
@@ -332,72 +322,129 @@ export function DayPanel({
     }
   };
 
-  const entryPreview = (entry: Entry) => {
-    const excerpt = entry.items.length > 0
-      ? entry.items.join(' · ')
-      : entry.note.split(/\r?\n/).find((line) => line.trim())
-        ?? entry.background
-        ?? '';
-    return excerpt || '（空记录）';
-  };
-
-  const selectOverviewEntry = (id: string) => {
-    setOverviewSelectedId(id);
-    const focusSelectedCard = (attempt = 0) => window.requestAnimationFrame(() => {
-      const card = document.getElementById(`entry-${id}`);
-      if (card) card.focus({ preventScroll: true });
-      else if (attempt < 2) focusSelectedCard(attempt + 1);
-    });
-    focusSelectedCard();
+  const displayedEntries = visibleDayEntries;
+  const agendaPeriodById = new Map<string, string>();
+  if (agendaMode) {
+    let previousPeriod = '';
+    for (const entry of displayedEntries) {
+      const period = agendaPeriod(entry);
+      if (period !== previousPeriod) {
+        agendaPeriodById.set(entry.id, period);
+        previousPeriod = period;
+      }
+    }
+  }
+  const [agendaYear, agendaMonth, agendaDayNumber] = dayKey.split('-');
+  const agendaWeekday = AGENDA_WEEKDAYS[new Date(`${dayKey}T00:00:00Z`).getUTCDay()] ?? '';
+  const agendaRoute = useMemo(() => {
+    const stops: string[] = [];
+    for (const entry of dayEntries) {
+      if (entry.location && entry.location !== stops[stops.length - 1]) stops.push(entry.location);
+    }
+    return stops;
+  }, [dayEntries]);
+  const toggleAgendaEntry = (id: string) => {
+    setAgendaMenuId(null);
+    setConfirmDeleteId(null);
+    setAgendaOpenId((current) => (current === id ? null : id));
   };
 
   return (
-    <section className={`day-panel ${compact ? 'day-panel-compact' : ''}`} aria-label={`${dayKey} 的记录`}>
-      <header className="day-nav">
-        <button
-          type="button"
-          className="round-icon-button"
-          onClick={() => onDayChange(shiftDateKey(dayKey, -1))}
-          aria-label="前一天"
-        >
-          <ChevronLeft size={19} />
-        </button>
-        <div className="day-nav-title">
-          <span className="eyebrow">{relativeDayLabel(dayKey, todayKey).toUpperCase()}</span>
-          <h2>{formatDayTitle(dayKey)}</h2>
-        </div>
-        <div className="day-nav-actions">
-          {dayKey !== todayKey && (
-            <button type="button" className="soft-button small" onClick={() => onDayChange(todayKey)}>
-              回去今天
-            </button>
-          )}
+      <section className="day-panel" aria-label={`${dayKey} 的记录`}>
+      {agendaMode ? (
+        <>
+          <header className="day-nav agenda-day-nav">
+            <div className="agenda-date">
+              <strong className="agenda-day-number">{Number(agendaDayNumber)}</strong>
+              <div className="agenda-date-copy">
+                <span className="agenda-year-month">{Number(agendaYear)}年{Number(agendaMonth)}月</span>
+                <h2>{agendaWeekday}</h2>
+                <span className="agenda-date-count">
+                  {relativeDayLabel(dayKey, todayKey)} · {dayEntries.length} 条记录
+                </span>
+                {agendaRoute.length > 0 && (
+                  <span className="agenda-date-route" aria-label={`当日地点：${agendaRoute.join(' 到 ')}`}>
+                    <MapPin size={12} aria-hidden="true" />
+                    {agendaRoute.map((stop, index) => {
+                      const last = index === agendaRoute.length - 1;
+                      return (
+                        <Fragment key={`${stop}-${index}`}>
+                          {index > 0 && (
+                            <svg className="agenda-route-arrow" viewBox="0 0 32 10" aria-hidden="true">
+                              <path d="M1 5h28M24 1l6 4-6 4" />
+                            </svg>
+                          )}
+                          <span className={`agenda-route-stop${last && agendaRoute.length > 1 ? ' is-destination' : ''}`}>
+                            {applyTyporaSmartDashes(stop)}
+                          </span>
+                        </Fragment>
+                      );
+                    })}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="day-nav-actions">
+              <button
+                type="button"
+                className="round-icon-button subtle"
+                onClick={() => onDayChange(shiftDateKey(dayKey, -1))}
+                aria-label="前一天"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <button
+                type="button"
+                className="today-jump-button"
+                onClick={() => onDayChange(todayKey)}
+                aria-label="回到今天"
+                title="回到今天"
+              >
+                今天
+              </button>
+              <button
+                type="button"
+                className="round-icon-button subtle"
+                onClick={() => onDayChange(shiftDateKey(dayKey, 1))}
+                disabled={!canGoNext}
+                aria-label="后一天"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </header>
+        </>
+      ) : (
+        <header className="day-nav">
           <button
             type="button"
             className="round-icon-button"
-            onClick={() => onDayChange(shiftDateKey(dayKey, 1))}
-            disabled={!canGoNext}
-            aria-label="后一天"
+            onClick={() => onDayChange(shiftDateKey(dayKey, -1))}
+            aria-label="前一天"
           >
-            <ChevronRight size={19} />
+            <ChevronLeft size={19} />
           </button>
-        </div>
-      </header>
-
-      {onOrderChange && (
-        <div className="timeline-order-row">
-          <span>{stackedOverview ? `落笔时间线 · ${dayEntries.length} 条` : '落笔时间线'}</span>
-          <button
-            type="button"
-            className="timeline-order-toggle"
-            onClick={() => onOrderChange(order === 'desc' ? 'asc' : 'desc')}
-            aria-label={`时间线顺序：${order === 'desc' ? '最新在上' : '最早在上'}，点击切换为${order === 'desc' ? '最早在上' : '最新在上'}`}
-            title="切换时间线顺序"
-          >
-            <ArrowUpDown size={13} />
-            {order === 'desc' ? '最新在上' : '最早在上'}
-          </button>
-        </div>
+          <div className="day-nav-title">
+            <span className="eyebrow">{relativeDayLabel(dayKey, todayKey).toUpperCase()}</span>
+            <h2>{formatDayTitle(dayKey)}</h2>
+          </div>
+          <div className="day-nav-actions">
+            {dayKey !== todayKey && (
+              <button type="button" className="soft-button small" onClick={() => onDayChange(todayKey)}>
+                回去今天
+              </button>
+            )}
+            <button
+              type="button"
+              className="round-icon-button"
+              onClick={() => onDayChange(shiftDateKey(dayKey, 1))}
+              disabled={!canGoNext}
+              aria-label="后一天"
+            >
+              <ChevronRight size={19} />
+            </button>
+          </div>
+        </header>
       )}
 
       {legacyDocument && (
@@ -422,45 +469,35 @@ export function DayPanel({
           <p>{dayKey === todayKey ? '日子还没有写完。回到「落笔」，记下第一件小事。' : '这一天没有留下记录。空白的日子，也可以只是被好好地过完。'}</p>
         </div>
       ) : dayEntries.length > 0 ? (
-        <div className={stackedOverview ? 'timeline-overview' : undefined}>
-            <ol className={`timeline ${stackedOverview ? 'timeline-stack' : ''}`}>
-            {(usesFullOverview ? dayEntries : visibleDayEntries).map((entry) => {
+        <div>
+            <ol className="timeline">
+            {visibleDayEntries.map((entry) => {
             const isEditing = editingId === entry.id;
             const previousLocation = previousLocationById.get(entry.id) ?? null;
-            if (stackedOverview && overviewSelectedEntry?.id !== entry.id) {
-              const preview = entryPreview(entry);
-              return (
-                <li key={entry.id} className={`timeline-peek-item timeline-${entry.mode}`}>
-                  <button
-                    type="button"
-                    className="timeline-peek"
-                    title={preview}
-                    onClick={() => selectOverviewEntry(entry.id)}
-                  >
-                    <span className="timeline-peek-when">
-                      <time className="timeline-peek-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
-                      <ModeBadge mode={entry.mode} />
-                    </span>
-                    <span className="timeline-peek-preview">
-                      <span className="timeline-peek-text"><RichText text={preview} query={highlightQuery} /></span>
-                      {entry.items.length > 1 && (
-                        <span className="timeline-peek-more">+{entry.items.length - 1}</span>
-                      )}
-                    </span>
-                    <ChevronRight size={15} aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            }
+            const agendaOpen = agendaMode && agendaOpenId === entry.id;
+            const periodHeading = agendaMode ? agendaPeriodById.get(entry.id) : undefined;
             return (
-              <li key={entry.id} className={`timeline-item timeline-${entry.mode} ${stackedOverview ? 'timeline-stack-open' : ''}`}>
+              <Fragment key={entry.id}>
+                {periodHeading && (
+                  <li className="agenda-period" aria-hidden="true">
+                    <span>{periodHeading}</span><i />
+                  </li>
+                )}
+                <li className={`timeline-item timeline-${entry.mode} ${agendaMode ? `agenda-item ${agendaOpen ? 'is-open' : ''}` : ''}`}>
                 <div className="timeline-rail" aria-hidden="true">
                   <span className="timeline-dot" />
                 </div>
                 <article
                   id={`entry-${entry.id}`}
                   className={`timeline-card ${focusEntryId === entry.id ? 'is-search-hit' : ''}`}
-                  tabIndex={stackedOverview || focusEntryId === entry.id ? -1 : undefined}
+                  tabIndex={focusEntryId === entry.id ? -1 : undefined}
+                  onClick={agendaMode && !isEditing ? (event) => {
+                    const target = event.target as HTMLElement;
+                    const interactive = target.closest('button, a, input, textarea, select, label, .history-panel, .agenda-menu');
+                    if (interactive && !interactive.classList.contains('agenda-row')) return;
+                    if (window.getSelection()?.toString().trim()) return;
+                    toggleAgendaEntry(entry.id);
+                  } : undefined}
                 >
                   {isEditing ? (
                     <form className="edit-form" onSubmit={saveEdit}>
@@ -516,6 +553,24 @@ export function DayPanel({
                     </form>
                   ) : (
                     <>
+                      {agendaMode && (
+                        <button
+                          type="button"
+                          className="agenda-row"
+                          aria-expanded={agendaOpen}
+                          title={agendaSummary(entry)}
+                        >
+                          <time className="agenda-row-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
+                          <span className="agenda-row-mode">{MODE_LABEL[entry.mode]}</span>
+                          <span className="agenda-row-main">
+                            <span className="agenda-row-summary">
+                              <RichText text={agendaSummary(entry)} query={highlightQuery} links={false} />
+                            </span>
+                          </span>
+                          <ChevronRight size={16} aria-hidden="true" />
+                        </button>
+                      )}
+                      <div className={`entry-body ${agendaMode ? (agendaOpen ? 'is-agenda-open' : 'is-agenda-closed') : ''}`}>
                       <div className="entry-meta">
                         <time className="entry-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
                         <ModeBadge mode={entry.mode} />
@@ -545,36 +600,24 @@ export function DayPanel({
                         </div>
                       )}
                       {entry.note && <blockquote className="entry-note"><RichText text={entry.note} query={highlightQuery} /></blockquote>}
-                      <div className="entry-footer">
-                        <div className="entry-actions">
-                          {entry.history.length > 0 && (
+                      {agendaMode && confirmDeleteId === entry.id && (
+                        <div className="agenda-delete-confirm" role="group" aria-label="确认删除记录">
+                          <span>确定删除这条记录？</span>
+                          <span className="agenda-delete-confirm-actions">
+                            <button type="button" className="text-button" onClick={() => setConfirmDeleteId(null)}>
+                              取消
+                            </button>
                             <button
                               type="button"
-                              className="text-button"
-                              onClick={() => setHistoryOpenId(historyOpenId === entry.id ? null : entry.id)}
-                              aria-expanded={historyOpenId === entry.id}
+                              className="danger-button small"
+                              disabled={working}
+                              onClick={() => void confirmDelete(entry.id)}
                             >
-                              <History size={14} /> 历史 {entry.history.length}
+                              删除
                             </button>
-                          )}
-                          <button type="button" className="text-button" onClick={() => beginEdit(entry)}>
-                            <Pencil size={14} /> 改文字
-                          </button>
-                          {confirmDeleteId === entry.id ? (
-                            <span className="delete-confirm">
-                              <span>确定删除？</span>
-                              <button type="button" className="danger-button small" disabled={working} onClick={() => void confirmDelete(entry.id)}>
-                                删除
-                              </button>
-                              <button type="button" className="text-button" onClick={() => setConfirmDeleteId(null)}>取消</button>
-                            </span>
-                          ) : (
-                            <button type="button" className="text-button danger-text" onClick={() => setConfirmDeleteId(entry.id)}>
-                              <Trash2 size={14} /> 删除
-                            </button>
-                          )}
+                          </span>
                         </div>
-                      </div>
+                      )}
                       {historyOpenId === entry.id && (
                         <div className="history-panel">
                           <div className="history-heading">
@@ -597,14 +640,66 @@ export function DayPanel({
                           ))}
                         </div>
                       )}
+                      </div>
+                      {agendaMode && (
+                        <div className="agenda-menu">
+                          <button
+                            type="button"
+                            className="agenda-menu-button"
+                            aria-label={`${formatClock(entry.observedAt, entry.offsetMinutes)} ${MODE_LABEL[entry.mode]} 的记录操作`}
+                            aria-haspopup="menu"
+                            aria-expanded={agendaMenuId === entry.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setConfirmDeleteId(null);
+                              setAgendaMenuId((current) => (current === entry.id ? null : entry.id));
+                            }}
+                          >
+                            <span aria-hidden="true">···</span>
+                          </button>
+                          {agendaMenuId === entry.id && (
+                            <div className="agenda-menu-panel" role="menu">
+                              {entry.history.length > 0 && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAgendaMenuId(null);
+                                    setHistoryOpenId(historyOpenId === entry.id ? null : entry.id);
+                                  }}
+                                >
+                                  <History size={15} aria-hidden="true" /> 历史
+                                  <span className="agenda-menu-count">{entry.history.length}</span>
+                                </button>
+                              )}
+                              <button type="button" role="menuitem" onClick={() => beginEdit(entry)}>
+                                <Pencil size={15} aria-hidden="true" /> 改文字
+                              </button>
+                              <div className="agenda-menu-separator" role="separator" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="danger"
+                                onClick={() => {
+                                  setAgendaMenuId(null);
+                                  setConfirmDeleteId(entry.id);
+                                }}
+                              >
+                                <Trash2 size={15} aria-hidden="true" /> 删除
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
                 </article>
-              </li>
+                </li>
+              </Fragment>
             );
           })}
             </ol>
-          {!usesFullOverview && dayEntries.length > timelineLimit && (
+          {dayEntries.length > timelineLimit && (
             <button
               type="button"
               className="soft-button timeline-more"

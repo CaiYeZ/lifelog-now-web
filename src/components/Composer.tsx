@@ -64,6 +64,7 @@ import {
   type LogMode
 } from '../domain/types';
 import { useClock } from '../hooks/useClock';
+import type { DraftPreviewData } from './DraftPreview';
 import type { LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
 
@@ -130,11 +131,13 @@ function readComposerDraft(): StoredComposerDraft | null {
 export function Composer({
   api,
   onSaved,
-  showToast
+  showToast,
+  onDraftPreviewChange
 }: {
   api: LifeLogApi;
   onSaved: (dayKey: string) => void;
   showToast: (message: string, tone?: ToastTone) => void;
+  onDraftPreviewChange?: (preview: DraftPreviewData) => void;
 }) {
   const now = useClock();
   const [restoredDraft] = useState(() => readComposerDraft());
@@ -190,6 +193,46 @@ export function Composer({
   const logicalDay = dayKeyAt(now.getTime(), offset, api.settings.dayBoundaryHour);
   const isLateForCalendar = logicalDay !== currentDayKey(now, 0);
   const composingRef = useRef(false);
+
+  useEffect(() => {
+    if (!onDraftPreviewChange) return;
+    const resolvedBackground = mode === 'now'
+      ? background.trim() || null
+      : attachCurrent && active
+        ? active.label
+        : null;
+    const draft = cleanDraft({
+      mode,
+      items: parseItems(itemsText),
+      note,
+      background: resolvedBackground,
+      backgroundKind: resolvedBackground
+        ? mode === 'now'
+          ? backgroundKind
+          : active?.kind ?? 'media'
+        : undefined,
+      location
+    });
+    onDraftPreviewChange({
+      draft,
+      observedAt: now.getTime(),
+      offsetMinutes: offset,
+      dayKey: logicalDay
+    });
+  }, [
+    attachCurrent,
+    active,
+    background,
+    backgroundKind,
+    itemsText,
+    location,
+    logicalDay,
+    mode,
+    note,
+    now,
+    offset,
+    onDraftPreviewChange
+  ]);
 
   type AutoPairField = 'items' | 'note' | 'background' | 'location';
   const autoPairFieldValue = (field: AutoPairField) => {
@@ -883,7 +926,6 @@ export function Composer({
       </header>
 
       <div className={`composer-card paper-card mode-${mode}`}>
-        <span className="paper-pin" aria-hidden="true" />
         <div className="composer-clock-row">
           <div>
             <span className="clock-kicker">记录时刻</span>

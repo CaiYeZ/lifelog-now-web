@@ -585,7 +585,7 @@ export function ReviewView({
                   >
                     <span className="year-card-date">
                       <strong>{yearGroup.year}</strong>
-                      <small>YEAR</small>
+                      <small>年</small>
                     </span>
                     <span className="year-card-copy">
                       <strong>{yearMonths.length} 个月份</strong>
@@ -644,10 +644,7 @@ export function ReviewView({
       >
         <div className="filter-sheet-inner">
           <header className="filter-sheet-head">
-            <div>
-              <span className="eyebrow" aria-hidden="true">NARROW IT DOWN</span>
-              <h2 id="review-filter-title">筛选记录</h2>
-            </div>
+            <h2 id="review-filter-title">筛选记录</h2>
             <button
               type="button"
               className="icon-button-quiet"
