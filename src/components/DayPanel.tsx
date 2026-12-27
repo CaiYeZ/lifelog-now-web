@@ -340,7 +340,7 @@ export function DayPanel({
       <section className="day-panel" aria-label={`${dayKey} 的记录`}>
       {agendaMode ? (
         <>
-          <header className="day-nav agenda-day-nav">
+          <header className="day-nav agenda-day-nav" data-day-digits={String(Number(agendaDayNumber)).length}>
             <div className="agenda-date">
               <strong className="agenda-day-number">{Number(agendaDayNumber)}</strong>
               <div className="agenda-date-copy">

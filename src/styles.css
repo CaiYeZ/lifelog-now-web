@@ -7461,9 +7461,11 @@ body {
 }
 
 .today-paper .agenda-day-nav {
-  align-items: flex-start;
+  container-type: inline-size;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 14px;
   margin-bottom: 0;
   padding-bottom: 18px;
   border-bottom: 1px solid var(--line);
@@ -7471,20 +7473,28 @@ body {
 
 .today-paper .agenda-date {
   display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
-  gap: 1px 10px;
+  grid-template-columns: var(--clock) 10px max-content minmax(0, 1fr);
+  /* Extra route lines grow below the two date rows. */
+  grid-template-rows: 20px 28px auto;
+  gap: 0;
   min-width: 0;
+}
+
+.today-paper .agenda-day-number,
+.today-paper .agenda-day-nav .day-nav-actions {
+  font-family: var(--font-ui);
+  font-size: 58px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  --day-tracking: -0.055em;
 }
 
 .today-paper .agenda-day-number {
   grid-row: 1 / 3;
-  align-self: last baseline;
-  transform: translateY(1px);
+  justify-self: end;
+  align-self: center;
   color: #202822;
-  font-family: var(--font-ui);
-  font-size: 58px;
-  font-weight: 600;
-  letter-spacing: -0.055em;
+  letter-spacing: var(--day-tracking);
   line-height: 0.9;
 }
 
@@ -7493,21 +7503,19 @@ body {
 }
 
 .agenda-date-copy > * {
-  grid-column: 2;
+  grid-column: 3;
 }
 
 .agenda-date-meta {
-  grid-column: 3;
-  grid-row: 1 / 3;
-  margin-left: clamp(4px, 2vw, 22px);
+  grid-column: 4;
+  grid-row: 1 / 4;
+  align-self: start;
+  margin-left: 10px;
   display: grid;
-  gap: 5px;
+  grid-template-rows: minmax(20px, auto) auto;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   min-width: 0;
-}
-
-.agenda-date-meta .agenda-date-route,
-.today-paper .agenda-date-meta .agenda-date-count {
-  margin-top: 0;
 }
 
 .agenda-date-meta .agenda-route-stop {
@@ -7524,7 +7532,7 @@ body {
 }
 
 .today-paper .agenda-date-copy h2 {
-  align-self: last baseline;
+  align-self: center;
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: 19px;
@@ -7536,18 +7544,22 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 3px;
+  margin-top: 0;
+  min-width: 0;
+  white-space: normal;
   color: var(--muted);
   font-family: var(--font-ui);
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1.55;
+  line-height: 18px;
 }
 
 .today-paper .agenda-date-count::before {
   display: inline-block;
-  width: 5px;
-  height: 5px;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: 3px;
   border-radius: 50%;
   background: var(--terracotta);
   content: "";
@@ -7555,10 +7567,13 @@ body {
 
 .agenda-date-route {
   display: flex;
+  position: relative;
+  align-self: start;
+  padding-left: 18px;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 4px;
+  gap: 6px;
+  margin-top: 5px;
   color: #6f493b;
   font-size: 12px;
   font-weight: 500;
@@ -7567,6 +7582,9 @@ body {
 }
 
 .agenda-date-route > svg:first-child {
+  position: absolute;
+  left: 0;
+  top: 3px;
   width: 12px;
   height: 12px;
   color: #ac7964;
@@ -7595,8 +7613,17 @@ body {
 
 .today-paper .agenda-day-nav .day-nav-actions {
   flex: 0 0 auto;
-  gap: 6px;
-  padding-top: 2px;
+  align-self: center;
+  /* Mirror the space before the right-aligned day in the clock column. */
+  --digit-width: calc(1ch + var(--day-tracking));
+  margin-left: auto;
+  margin-right: calc(var(--clock) - 2 * var(--digit-width));
+  gap: 0;
+  padding-top: 0;
+}
+
+.today-paper .agenda-day-nav[data-day-digits="1"] .day-nav-actions {
+  margin-right: calc(var(--clock) - var(--digit-width));
 }
 
 .today-paper .agenda-day-nav .day-nav-actions button {
@@ -7605,10 +7632,11 @@ body {
   justify-content: center;
   gap: 6px;
   height: 34px;
-  min-width: 34px;
-  padding: 0 10px;
+  flex: 0 0 40px;
+  width: 40px;
+  padding: 0;
   border: 1px solid var(--control-line);
-  border-radius: var(--control-radius);
+  border-radius: 0;
   background: white;
   box-shadow: none;
   color: var(--ink-soft);
@@ -7617,13 +7645,22 @@ body {
   cursor: pointer;
 }
 
-.today-paper .agenda-day-nav .day-nav-actions .round-icon-button {
-  width: 34px;
-  padding: 0;
+.today-paper .agenda-day-nav .agenda-review + button {
+  border-radius: var(--control-radius) 0 0 var(--control-radius);
+}
+
+.today-paper .agenda-day-nav button.today-jump-button,
+.today-paper .agenda-day-nav .day-nav-actions button:last-child {
+  border-left: 0;
+}
+
+.today-paper .agenda-day-nav .day-nav-actions button:last-child {
+  border-radius: 0 var(--control-radius) var(--control-radius) 0;
 }
 
 .today-paper .agenda-day-nav .day-nav-actions button:disabled {
-  opacity: .45;
+  opacity: 1;
+  color: #b9bdbb;
   cursor: default;
 }
 
@@ -7633,7 +7670,9 @@ body {
 }
 
 .today-paper .agenda-day-nav .day-nav-actions .agenda-review {
-  margin-right: 14px;
+  flex: none;
+  width: auto;
+  margin-right: 16px;
   padding: 0 4px;
   gap: 5px;
   line-height: 14px;
@@ -7663,9 +7702,14 @@ body {
   container-type: inline-size;
 }
 
+.today-paper .agenda-date,
+.today-paper .agenda-day-nav .day-nav-actions,
 .today-paper .timeline :is(.agenda-period, .agenda-item) {
   --clock: clamp(50px, 24cqw - 34px, 210px);
   --track: clamp(24px, 5cqw, 40px);
+}
+
+.today-paper .timeline :is(.agenda-period, .agenda-item) {
   --axis: calc(var(--clock) + var(--track) / 2);
   position: relative;
 }
@@ -7708,6 +7752,8 @@ body {
 }
 
 @container (max-width: 480px) {
+  .today-paper .agenda-date,
+  .today-paper .agenda-day-nav .day-nav-actions,
   .today-paper .timeline :is(.agenda-period, .agenda-item) {
     --clock: 50px;
     --track: 24px;
@@ -7967,14 +8013,9 @@ body {
   gap: 4px;
 }
 
-@media (max-width: 620px) {
-  .today-paper .agenda-day-nav {
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
+@container (max-width: 690px) {
   .today-paper .agenda-day-nav .day-nav-actions {
-    flex: 1 0 100%;
+    flex: 1 1 100%;
     flex-wrap: wrap;
   }
 
@@ -7986,7 +8027,8 @@ body {
     padding: 18px 16px 8px;
   }
 
-  .today-paper .agenda-day-number {
+  .today-paper .agenda-day-number,
+  .today-paper .agenda-day-nav .day-nav-actions {
     font-size: 48px;
   }
 
