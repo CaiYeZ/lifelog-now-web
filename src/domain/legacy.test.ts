@@ -52,6 +52,15 @@ describe('read-only legacy manuscripts', () => {
     expect(countLegacyTimeBlocks('**2026-12-24 14:20 补记**\n\n**时间不详**\n\n**12:30–12:50**')).toBe(3);
   });
 
+  it('keeps leading @ links and unfinished markup in paragraphs before a location', () => {
+    const link = '@[附件](assets/a.pdf)';
+    expect(parseLegacyBlocks([link, '', '前言', '@[未完成', '@某地'].join('\n'))).toEqual([
+      { type: 'paragraph', lines: [link] },
+      { type: 'paragraph', lines: ['前言', '@[未完成'] },
+      { type: 'location', text: '某地' }
+    ]);
+  });
+
   it('keeps unknown blocks round-trippable as text while grouping familiar Markdown', () => {
     const blocks = parseLegacyBlocks(`${SAMPLE}\n**次日 00:30 截止**\n\n---\n\n后续原文\n`);
     expect(blocks.map((block) => block.type)).toEqual([

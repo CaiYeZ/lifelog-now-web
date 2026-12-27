@@ -161,6 +161,10 @@ export function countLegacyTimeBlocks(content: string): number {
   return [...content.matchAll(/^\s*\*\*[^*\r\n]+\*\*\s*$/gm)].length;
 }
 
+function isLegacyLocation(line: string): boolean {
+  return /^@\S/.test(line) && !/^@\[/.test(line);
+}
+
 /**
  * Keep the manuscript's shape without interpreting its meaning. Only widely
  * understood Markdown block markers are grouped for display; every other line
@@ -199,7 +203,7 @@ export function parseLegacyBlocks(content: string): LegacyBlock[] {
       index += 1;
       continue;
     }
-    if (/^@\S/.test(line) && !/^@\[/.test(line)) {
+    if (isLegacyLocation(line)) {
       blocks.push({ type: 'location', text: line.trim().replace(/^@/, '') });
       index += 1;
       continue;
@@ -222,14 +226,16 @@ export function parseLegacyBlocks(content: string): LegacyBlock[] {
       blocks.push({ type: 'quote', lines: quoteLines });
       continue;
     }
-    const paragraphLines: string[] = [];
+    // Always consume the unmatched line, even if block boundary rules change.
+    const paragraphLines: string[] = [line];
+    index += 1;
     while (
       index < lines.length &&
       lines[index].trim() &&
       !/^\s*```/.test(lines[index]) &&
       !/^\s*\*\*[^*\r\n]+\*\*\s*$/.test(lines[index]) &&
       !/^\s*---+\s*$/.test(lines[index]) &&
-      !/^@\S/.test(lines[index]) &&
+      !isLegacyLocation(lines[index]) &&
       !/^\s*[-*+]\s+/.test(lines[index]) &&
       !/^\s*>/.test(lines[index])
     ) {

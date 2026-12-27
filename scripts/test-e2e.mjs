@@ -2533,7 +2533,8 @@ try {
     await tab.locator('.legacy-import-preview').waitFor();
     return tab;
   };
-  const importer = await previewFolder(['之前预览的原稿', '不可部分导入']);
+  const manuscript = '@[附件](assets/a.pdf)\n\n@[未完成';
+  const importer = await previewFolder(['之前预览的原稿', manuscript]);
   const otherImporter = await previewFolder(['另一个页面刚导入的原稿']);
   await otherImporter.getByText('确认导入 1 份').click();
   await toast(otherImporter, '历史原稿已保留');
@@ -2560,6 +2561,9 @@ try {
   const imported = await readManuscripts();
   assert.equal(imported.length, 2);
   assert.equal(imported[0].history[0].content, '另一个页面刚导入的原稿');
+  assert.equal(imported[1].content, manuscript);
+  await importer.goto(BASE + '#/today/2025-01-02');
+  await importer.locator('.legacy-paragraph').filter({ hasText: '@[未完成' }).waitFor();
   await importContext.close();
   pass('另一页导入后拒绝已过期的整批原稿预览，重新核对后更新并保留历史');
 
