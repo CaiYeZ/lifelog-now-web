@@ -2889,16 +2889,25 @@ try {
   assert.equal(await syncTab.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1')), '1');
   assert.equal(await syncTab.evaluate(() => sessionStorage.getItem('lifelog.driveToken.v1')), null);
   pass('仅修改频率保持连接，列举快照时切换再切回原目录仍中止旧同步');
+  // Startup also needs lifelog-write. Block the save only after the composer is ready.
+  await writer.locator('#items-input').fill('已经提交的一笔');
   await syncTab.evaluate(() => new Promise(ready => {
     void navigator.locks.request('lifelog-write', () => new Promise(release => {
       window.releaseWrite = release;
       ready(true);
     }));
   }));
-  await writer.locator('#items-input').fill('已经提交的一笔');
-  await writer.locator('.composer-card button[type="submit"]').click();
-  await writer.locator('#items-input').fill('保存期间写的新草稿');
-  await syncTab.evaluate(() => window.releaseWrite());
+  try {
+    const submit = writer.locator('.composer-card button[type="submit"]');
+    await submit.click();
+    await writer.waitForFunction(async () =>
+      (await navigator.locks.query()).pending.some(lock => lock.name === 'lifelog-write')
+    );
+    assert.equal(await submit.isDisabled(), true);
+    await writer.locator('#items-input').fill('保存期间写的新草稿');
+  } finally {
+    await syncTab.evaluate(() => window.releaseWrite());
+  }
   await writer.waitForFunction(() => !document.querySelector('.composer-card button[type="submit"]')?.disabled);
   assert.equal(await writer.locator('#items-input').inputValue(), '保存期间写的新草稿');
   await writer.reload();
