@@ -3,7 +3,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { parseBackupFile } from '../domain/backup';
 import { generateMarkdownFiles } from '../domain/markdown';
-import { commitGeneratedFiles } from './gitBackup';
+import { checkArchiveTargets, commitGeneratedFiles } from './gitBackup';
 
 interface Arguments {
   input: string;
@@ -126,6 +126,16 @@ function main(): void {
     console.log('备份里还没有可见的日志，没有写入文件。');
     return;
   }
+  const expected = new Map(generated.map(file => [path.join(outDirectory, file.filename), file.content]));
+  if (args.commit) {
+    try {
+      checkArchiveTargets(outDirectory, [...expected.keys()], expected);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+      return;
+    }
+  }
   const touched: string[] = [];
   let written = 0;
   let unchanged = 0;
@@ -173,6 +183,7 @@ function main(): void {
       const gitResult = commitGeneratedFiles({
         outputDirectory: outDirectory,
         files: touched,
+        expected,
         message,
         push: args.push
       });

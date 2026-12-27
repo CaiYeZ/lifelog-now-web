@@ -84,6 +84,36 @@ describe('npm run archive integration', () => {
     expect(git(repo, ['status', '--porcelain'])).toContain('M other.txt');
   });
 
+  it('checks the entire batch before overwriting staged or working edits', () => {
+    const repo = tmp('target-conflict');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog CLI Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    const day = '2026-12-25';
+    const file = day + '.md';
+    const target = path.join(repo, file);
+    fs.writeFileSync(target, 'base\n');
+    git(repo, ['add', '--', file]);
+    git(repo, ['commit', '-m', 'base']);
+    const head = git(repo, ['rev-parse', 'HEAD']);
+    const backup = path.join(tmp('input'), 'backup.json');
+    const entries = ['2026-12-24', day].map(dayKey => createEntry({
+      now: new Date(dayKey + 'T12:00:00'), dayKey, mode: 'cutoff', items: ['模拟归档'],
+      note: '', background: null, location: null
+    }, 'cli-test'));
+    fs.writeFileSync(backup, JSON.stringify(makeBackupFile(entries)));
+    fs.writeFileSync(target, 'staged edit\n');
+    git(repo, ['add', '--', file]);
+    fs.writeFileSync(target, 'working edit\n');
+    const result = runArchive([backup, repo, 'overwrite', 'commit']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(file);
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(head);
+    expect(git(repo, ['show', ':' + file])).toBe('staged edit');
+    expect(fs.readFileSync(target, 'utf8')).toBe('working edit\n');
+    expect(fs.existsSync(path.join(repo, '2026-12-24.md'))).toBe(false);
+  });
+
   it('refuses to overwrite a manually changed daily file unless overwrite is explicit', () => {
     const repo = tmp('no-overwrite');
     git(repo, ['init']);

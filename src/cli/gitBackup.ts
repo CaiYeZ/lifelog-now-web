@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -17,7 +18,7 @@ function git(cwd: string, args: string[]): GitResult {
   if (result.error) throw result.error;
   return {
     status: result.status,
-    stdout: (result.stdout ?? '').trim(),
+    stdout: args.includes('-z') ? result.stdout : (result.stdout ?? '').trim(),
     stderr: (result.stderr ?? '').trim()
   };
 }
@@ -29,6 +30,45 @@ function must(result: GitResult, description: string): string {
   return result.stdout;
 }
 
+export function checkArchiveTargets(
+  outputDirectory: string,
+  files: string[],
+  expected?: Map<string, string>
+) {
+  const inside = git(outputDirectory, ['rev-parse', '--is-inside-work-tree']);
+  if (inside.status !== 0 || inside.stdout !== 'true') {
+    throw new Error('输出文件夹不在 Git 仓库中。请选择仓库内的目录，或去掉 --commit。');
+  }
+  const root = must(git(outputDirectory, ['rev-parse', '--show-toplevel']), '查找 Git 根目录');
+  const relativePaths = files.map((file) => {
+    const relative = path.relative(root, path.resolve(file));
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error(`文件不在 Git 仓库内：${file}`);
+    }
+    return relative.split(path.sep).join('/');
+  });
+  if (relativePaths.length) {
+    // Porcelain -z preserves whitespace and returns repository-relative names.
+    const status = must(git(root, [
+      '--literal-pathspecs', 'status', '--porcelain=v1', '-z', '--no-renames',
+      '--untracked-files=no', '--', ...relativePaths
+    ]), '检查归档目标');
+    for (const row of status.split('\0')) {
+      if (!row) continue;
+      const state = row.slice(0, 2);
+      const relative = row.slice(3);
+      const file = path.resolve(root, relative);
+      // A failed commit can leave an identical generated file staged. Never
+      // replace a distinct index version, a deletion or a conflicted file.
+      if (![' M', 'M ', 'A '].includes(state) ||
+          (expected && fs.readFileSync(file, 'utf8') !== expected.get(file))) {
+        throw new Error(`归档目标有未提交的更改：${relative}。请先保存并处理暂存区和工作区的修改，再重试归档。`);
+      }
+    }
+  }
+  return { root, relativePaths };
+}
+
 /**
  * One-way archive backup. It only stages and commits the supplied generated files;
  * unrelated staged or unstaged work in the vault repository is left alone.
@@ -36,22 +76,21 @@ function must(result: GitResult, description: string): string {
 export function commitGeneratedFiles(options: {
   outputDirectory: string;
   files: string[];
+  expected?: Map<string, string>;
   message: string;
   push?: boolean;
 }): { commit: string | null; pushed: boolean; detail: string } {
-  const inside = git(options.outputDirectory, ['rev-parse', '--is-inside-work-tree']);
-  if (inside.status !== 0 || inside.stdout !== 'true') {
-    throw new Error('输出文件夹不在 Git 仓库中。请选择仓库内的目录，或去掉 --commit。');
-  }
-  const root = must(git(options.outputDirectory, ['rev-parse', '--show-toplevel']), '查找 Git 根目录');
-  const relativePaths = options.files.map((file) => {
-    const relative = path.relative(root, path.resolve(file));
-    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-      throw new Error(`文件不在 Git 仓库内：${file}`);
-    }
-    return relative.split(path.sep).join('/');
-  });
+  const { root, relativePaths } = checkArchiveTargets(options.outputDirectory, options.files, options.expected);
   if (!relativePaths.length) return { commit: null, pushed: false, detail: '没有可提交的文件' };
+
+  // New files do not appear in the tracked status check above.
+  if (options.expected) {
+    for (const file of options.files) {
+      if (fs.readFileSync(file, 'utf8') !== options.expected.get(file)) {
+        throw new Error(`归档文件在生成后已变化，请核对后重试：${file}`);
+      }
+    }
+  }
 
   // -- ends option parsing but Git still interprets [AB] and other pathspec patterns.
   must(git(root, ['--literal-pathspecs', 'add', '--', ...relativePaths]), '暂存生成文件');

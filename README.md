@@ -197,7 +197,7 @@ npm run archive -- "D:\Backups\lifelog-backup-2026-12-25.json" "E:\ObsidianValue
 - 默认输出是工作区里的 `archive-preview`，不会自动写到原 Lifelogs。
 - 目标已有同名文件且内容不同，没有 `overwrite` 时会跳过并停止 Git 提交，不覆盖你的手工修改。
 - 程序从不删除目标文件夹里的其他文件。
-- `commit` 要求输出目录位于一个 Git 工作树中。它只 `git add` 与提交本次生成的 Markdown；其他已暂存工作不会被卷入。测试验证了这一点。
+- `commit` 要求输出目录位于一个 Git 工作树中。它只暂存并提交本次生成的 Markdown。写入前会检查整批已跟踪的归档目标。即使指定了 `overwrite`，遇到与生成内容冲突的暂存或工作区修改也会停止。提交失败后，内容相同的生成文件可以直接重试。
 - `push` 只在你明确写出时执行，使用该仓库已有的 `origin` 与你的 Git 凭证。建议仓库保持私有。该命令不替代完整 JSON 备份。
 - 直接运行 `npx tsx src/cli/archive.ts --input … --out … --commit --push` 时也可以使用常见的 `--` 选项。
 

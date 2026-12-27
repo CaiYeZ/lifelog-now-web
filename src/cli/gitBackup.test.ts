@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { commitGeneratedFiles } from './gitBackup';
+import { checkArchiveTargets, commitGeneratedFiles } from './gitBackup';
 
   it('retries only the failed archive push without creating another commit', () => {
     const repo = tmp('retry');
@@ -69,6 +69,45 @@ describe('one-way GitHub archive backup', () => {
     expect(git(repo, ['show', '--name-only', '--format=', 'HEAD'])).toBe('[AB]/2026-12-25.md');
     expect(git(repo, ['show', ':' + sibling])).toBe('staged');
     expect(fs.readFileSync(path.join(repo, sibling), 'utf8')).toBe('working\n');
+  });
+
+  it('checks staged-only and working-only changes but allows a clean update or identical retry', () => {
+    const repo = tmp('preflight');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    const name = '2026-12-25.md';
+    const file = path.join(repo, name);
+    const expected = new Map([[file, 'archive\n']]);
+    const check = () => checkArchiveTargets(repo, [file], expected);
+    fs.writeFileSync(file, 'base\n');
+    git(repo, ['add', '--', name]);
+    git(repo, ['commit', '-m', 'base']);
+    expect(check).not.toThrow();
+    fs.writeFileSync(file, 'manual\n');
+    expect(check).toThrow(name);
+    git(repo, ['add', '--', name]);
+    expect(check).toThrow(name);
+    fs.writeFileSync(file, 'archive\n');
+    expect(check).toThrow(name);
+    git(repo, ['add', '--', name]);
+    expect(check).not.toThrow();
+  });
+
+  it('refuses a distinct staged version even when the working file already matches the export', () => {
+    const repo = tmp('partial');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    const name = '2026-12-25.md';
+    const file = path.join(repo, name);
+    fs.writeFileSync(file, 'private index version\n');
+    git(repo, ['add', '--', name]);
+    fs.writeFileSync(file, 'archive\n');
+    expect(() => commitGeneratedFiles({ outputDirectory: repo, files: [file], message: 'archive' }))
+      .toThrow('归档目标有未提交的更改');
+    expect(git(repo, ['show', ':' + name])).toBe('private index version');
+    expect(fs.readFileSync(file, 'utf8')).toBe('archive\n');
   });
 
   it('commits only generated files and leaves other staged work untouched', () => {
