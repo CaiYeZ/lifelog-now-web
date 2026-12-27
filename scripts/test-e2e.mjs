@@ -1522,7 +1522,9 @@ try {
   await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('时间线把 Markdown 链接显示成安全可点击的文字，编辑时仍保留原始语法');
 
-  await desktopPage.locator('#items-input').fill('时间7:00--8:00，`--`原样，正文---结束');
+  const unfinished = '['.repeat(4096);
+  const dashSource = '时间7:00--8:00，`--`原样，正文---结束' + unfinished;
+  await desktopPage.locator('#items-input').fill(dashSource);
   await desktopPage.locator('.composer-card button[type="submit"]').click();
   await toast(desktopPage, '已保存在本机');
   await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
@@ -1531,13 +1533,14 @@ try {
   await dashCard.locator('.agenda-row').click();
   await dashCard.locator('.entry-items li').waitFor();
   const dashRendered = await dashCard.locator('.entry-items li').innerText();
+  assert.ok(dashRendered.endsWith(unfinished));
   assert.ok(dashRendered.includes('7:00–8:00'), `-- 应显示为 Typora 的 en dash：${dashRendered}`);
   assert.ok(dashRendered.includes('正文—结束'), `--- 应显示为 Typora 的 em dash：${dashRendered}`);
   assert.equal(await dashCard.locator('.entry-body .inline-code').innerText(), '--');
   await dashCard.getByRole('button', { name: /修改/ }).click();
   assert.equal(
     await dashCard.locator('.edit-form textarea').first().inputValue(),
-    '时间7:00--8:00，`--`原样，正文---结束'
+    dashSource
   );
   await dashCard.locator('.edit-actions .soft-button').click();
   pass('渲染遵循 Typora Smart Dashes：-- 为 en dash，--- 为 em dash，行内代码与原文保留');
@@ -2562,7 +2565,7 @@ try {
     await tab.locator('.legacy-import-preview').waitFor();
     return tab;
   };
-  const manuscript = '@[附件](assets/a.pdf)\n\n@[未完成';
+  const manuscript = '@[附件](assets/a.pdf)\n\n@[未完成' + unfinished;
   const importer = await previewFolder(['之前预览的原稿', manuscript]);
   const otherImporter = await previewFolder(['另一个页面刚导入的原稿']);
   await otherImporter.getByText('确认导入 1 份').click();
@@ -2592,7 +2595,7 @@ try {
   assert.equal(imported[0].history[0].content, '另一个页面刚导入的原稿');
   assert.equal(imported[1].content, manuscript);
   await importer.goto(BASE + '#/today/2025-01-02');
-  await importer.locator('.legacy-paragraph').filter({ hasText: '@[未完成' }).waitFor();
+  await importer.locator('.legacy-paragraph').filter({ hasText: '@[未完成' + unfinished }).waitFor();
   await importContext.close();
   pass('另一页导入后拒绝已过期的整批原稿预览，重新核对后更新并保留历史');
 

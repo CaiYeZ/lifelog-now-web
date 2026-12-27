@@ -7,6 +7,25 @@ import {
 } from './inline';
 
 describe('inline Markdown links', () => {
+  it('keeps unmatched brackets literal without hiding markup or links on later lines', () => {
+    const prefix = '['.repeat(16000);
+    expect(tokenizeInline(prefix + '**重点**\n[][附件](<assets/a b.pdf>)')).toEqual([
+      { type: 'text', text: prefix },
+      { type: 'strong', text: '重点' },
+      { type: 'text', text: '\n[]' },
+      { type: 'link', text: '附件', destination: 'assets/a b.pdf', kind: 'local' }
+    ]);
+  });
+
+  it('preserves balanced URL parentheses and leaves excess punctuation outside the link', () => {
+    const url = 'https://example.com/a(b)';
+    const suffix = ')'.repeat(16000) + '。';
+    expect(tokenizeInline(url + suffix)).toEqual([
+      { type: 'link', text: url, destination: url, kind: 'external', bare: true },
+      { type: 'text', text: suffix }
+    ]);
+  });
+
   it('recognises links, personal bracket tags and autolinks in order', () => {
     const tokens = tokenizeInline('看@[视频](https://bilibili.com/video/BV1) [淘宝] 买@[耳机](https://item.example/a)');
     expect(tokens.filter((token) => token.type === 'link').map((token) => token.text)).toEqual(['视频', '耳机']);

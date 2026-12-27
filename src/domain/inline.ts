@@ -48,20 +48,27 @@ export function classifyLinkDestination(raw: string): {
   return { destination, kind: 'local' };
 }
 
+const BRACKET_PATTERN =
+  /\[([^\]\n]+)\](?:\((<[^>\n]+>|[^\s)\n]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\))?/y;
 const INLINE_PATTERN =
-  /\[([^\]\n]+)\]\((<[^>\n]+>|[^\s)\n]+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)|<((?:https?:\/\/|mailto:)[^>\s]+)>|(https?:\/\/[^\s<>]+)|\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]/g;
+  /\[|<((?:https?:\/\/|mailto:)[^>\s]+)>|(https?:\/\/[^\s<>]+)|\*\*([^*\n]+)\*\*|`([^`\n]+)`/g;
 
 function trimBareUrl(value: string): { url: string; trailing: string } {
-  const match = /^(.*?)([.,;:!?，。；：！？、）】》]+)?$/.exec(value);
-  if (!match) return { url: value, trailing: '' };
-  let url = match[1];
-  let trailing = match[2] ?? '';
-  // Keep a closing parenthesis when it belongs to the URL itself.
-  while (url.endsWith(')') && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) {
-    url = url.slice(0, -1);
-    trailing = `)${trailing}`;
+  let end = value.length;
+  while (end && /[.,;:!?，。；：！？、）】》]/.test(value[end - 1])) end--;
+  if (value[end - 1] === ')') {
+    // Count once, then remove only excess closing parentheses at the end.
+    let excess = 0;
+    for (let i = 0; i < end; i++) {
+      if (value[i] === ')') excess++;
+      else if (value[i] === '(') excess--;
+    }
+    while (excess > 0 && value[end - 1] === ')') {
+      end--;
+      excess--;
+    }
   }
-  return { url, trailing };
+  return { url: value.slice(0, end), trailing: value.slice(end) };
 }
 
 /**
@@ -79,33 +86,42 @@ export function tokenizeInline(text: string): InlineToken[] {
   };
 
   let cursor = 0;
-  for (const match of text.matchAll(INLINE_PATTERN)) {
-    const index = match.index ?? 0;
+  let skipBracketsUntil = 0;
+  const pattern = new RegExp(INLINE_PATTERN);
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    const index = match.index;
+    if (match[0] === '[') {
+      if (index < skipBracketsUntil || text[index + 1] === ']') continue;
+      BRACKET_PATTERN.lastIndex = index;
+      const bracket = BRACKET_PATTERN.exec(text);
+      if (!bracket) {
+        // No closing bracket on this line. Other inline syntax still applies.
+        const newline = text.indexOf('\n', index);
+        skipBracketsUntil = newline < 0 ? text.length : newline;
+        continue;
+      }
+      pushText(text.slice(cursor, index));
+      cursor = pattern.lastIndex = BRACKET_PATTERN.lastIndex;
+      tokens.push(bracket[2] === undefined
+        ? { type: 'tag', text: bracket[1] }
+        : { type: 'link', text: bracket[1], ...classifyLinkDestination(bracket[2]) });
+      continue;
+    }
     pushText(text.slice(cursor, index));
-    cursor = index + match[0].length;
-
-    if (match[1] !== undefined && match[2] !== undefined) {
-      const classified = classifyLinkDestination(match[2]);
-      tokens.push({
-        type: 'link',
-        text: match[1],
-        destination: classified.destination,
-        kind: classified.kind
-      });
-    } else if (match[3] !== undefined) {
-      const classified = classifyLinkDestination(match[3]);
-      tokens.push({ type: 'link', text: match[3], destination: classified.destination, kind: classified.kind, bare: true });
-    } else if (match[4] !== undefined) {
-      const { url, trailing } = trimBareUrl(match[4]);
+    cursor = pattern.lastIndex;
+    if (match[1] !== undefined) {
+      const classified = classifyLinkDestination(match[1]);
+      tokens.push({ type: 'link', text: match[1], destination: classified.destination, kind: classified.kind, bare: true });
+    } else if (match[2] !== undefined) {
+      const { url, trailing } = trimBareUrl(match[2]);
       const classified = classifyLinkDestination(url);
       tokens.push({ type: 'link', text: url, destination: classified.destination, kind: classified.kind, bare: true });
       pushText(trailing);
-    } else if (match[5] !== undefined) {
-      tokens.push({ type: 'strong', text: match[5] });
-    } else if (match[6] !== undefined) {
-      tokens.push({ type: 'code', text: match[6] });
-    } else if (match[7] !== undefined) {
-      tokens.push({ type: 'tag', text: match[7] });
+    } else if (match[3] !== undefined) {
+      tokens.push({ type: 'strong', text: match[3] });
+    } else if (match[4] !== undefined) {
+      tokens.push({ type: 'code', text: match[4] });
     }
   }
   pushText(text.slice(cursor));
