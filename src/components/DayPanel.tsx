@@ -166,7 +166,7 @@ export function DayPanel({
   const [editBackground, setEditBackground] = useState('');
   const [editLocation, setEditLocation] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteBase, setDeleteBase] = useState<Entry | null>(null);
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [timelineLimit, setTimelineLimit] = useState(TIMELINE_PAGE_SIZE);
@@ -175,7 +175,7 @@ export function DayPanel({
 
   useEffect(() => {
     setEditBase(null);
-    setConfirmDeleteId(null);
+    setDeleteBase(null);
     setHistoryOpenId(null);
     setEditError(null);
     setTimelineLimit(TIMELINE_PAGE_SIZE);
@@ -229,13 +229,13 @@ export function DayPanel({
   }, [focusedPeriod, focusEntryId]);
 
   useEffect(() => {
-    if (!confirmDeleteId) return;
+    if (!deleteBase) return;
     const cancel = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setConfirmDeleteId(null);
+      if (event.key === 'Escape') setDeleteBase(null);
     };
     document.addEventListener('keydown', cancel);
     return () => document.removeEventListener('keydown', cancel);
-  }, [confirmDeleteId]);
+  }, [deleteBase]);
 
   useEffect(() => {
     if (!focusEntryId) return;
@@ -256,7 +256,7 @@ export function DayPanel({
     setEditBackground(entry.background ?? '');
     setEditLocation(entry.location ?? '');
     setEditError(null);
-    setConfirmDeleteId(null);
+    setDeleteBase(null);
   };
 
   const saveEdit = async (event: FormEvent) => {
@@ -309,17 +309,17 @@ export function DayPanel({
     }
   };
 
-  const confirmDelete = async (id: string) => {
+  const confirmDelete = async (base: Entry) => {
     if (working) return;
     setWorking(true);
     try {
-      await api.removeExisting(id);
-      setConfirmDeleteId(null);
-      setAgendaOpenId((current) => (current === id ? null : current));
-      showToast('这一条已删除。');
+      const removed = await api.removeExisting(base);
+      setAgendaOpenId((current) => (current === base.id ? null : current));
+      showToast(removed ? '这一条已删除。' : '这条记录已经不存在。');
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), 'error');
     } finally {
+      setDeleteBase(null);
       setWorking(false);
     }
   };
@@ -347,7 +347,7 @@ export function DayPanel({
     return stops;
   }, [dayEntries]);
   const toggleAgendaEntry = (id: string) => {
-    setConfirmDeleteId(null);
+    setDeleteBase(null);
     setAgendaOpenId((current) => (current === id ? null : id));
   };
 
@@ -481,8 +481,8 @@ export function DayPanel({
         <LegacyDocumentView
           document={legacyDocument}
           query={highlightQuery}
-          onDelete={async () => {
-            const removed = await api.removeLegacyDocument(legacyDocument.id);
+          onDelete={async (base) => {
+            const removed = await api.removeLegacyDocument(base);
             if (removed) showToast('历史原稿已删除。');
           }}
         />
@@ -620,7 +620,7 @@ export function DayPanel({
                             disabled={!entry.history.length}
                             aria-expanded={historyOpenId === entry.id}
                             onClick={() => {
-                              setConfirmDeleteId(null);
+                              setDeleteBase(null);
                               setHistoryOpenId(historyOpenId === entry.id ? null : entry.id);
                             }}
                           >
@@ -629,7 +629,7 @@ export function DayPanel({
                           <button type="button" className="danger" aria-label="删除" title="删除"
                             onClick={() => {
                               setHistoryOpenId(null);
-                              setConfirmDeleteId(entry.id);
+                              setDeleteBase(entry);
                             }}
                           >
                             <Trash2 size={17} aria-hidden="true" />
@@ -666,18 +666,18 @@ export function DayPanel({
                         </div>
                       )}
                       {entry.note && <blockquote className="entry-note"><RichText text={entry.note} query={highlightQuery} /></blockquote>}
-                      {agendaMode && confirmDeleteId === entry.id && (
+                      {agendaMode && deleteBase?.id === entry.id && (
                         <div className="agenda-delete-confirm" role="group" aria-label="确认删除记录">
                           <span>确定删除这条记录？</span>
                           <span className="agenda-delete-confirm-actions">
-                            <button type="button" className="text-button" onClick={() => setConfirmDeleteId(null)}>
+                            <button type="button" className="text-button" onClick={() => setDeleteBase(null)}>
                               取消
                             </button>
                             <button
                               type="button"
                               className="danger-button small"
                               disabled={working}
-                              onClick={() => void confirmDelete(entry.id)}
+                              onClick={() => void confirmDelete(deleteBase)}
                             >
                               删除
                             </button>

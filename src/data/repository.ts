@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { changedRows, editEntry, mergeCollections, sameRevision } from '../domain/merge';
+import { changedRows, deleteEntry, editEntry, mergeCollections, sameRevision } from '../domain/merge';
 import { mergeLegacyDocuments } from '../domain/legacy';
 import type { Entry, LegacyDocument, LogDraft } from '../domain/types';
 
@@ -47,17 +47,27 @@ export class LifeLogRepository {
   }
 
   // Keep the comparison and write atomic even when Web Locks are unavailable.
-  async editIfCurrent(base: Entry, draft: LogDraft, deviceId: string): Promise<Entry | null> {
+  editIfCurrent(base: Entry, draft: LogDraft, deviceId: string): Promise<Entry | null> {
+    return this.changeIfCurrent(base, draft, deviceId);
+  }
+
+  deleteIfCurrent(base: Entry, deviceId: string): Promise<Entry | null> {
+    return this.changeIfCurrent(base, null, deviceId);
+  }
+
+  private async changeIfCurrent(base: Entry, draft: LogDraft | null, deviceId: string): Promise<Entry | null> {
     const tx = this.db.transaction('entries', 'readwrite');
     const current = await tx.store.get(base.id);
     if (!current || current.deletedAt !== null) {
+      if (!draft) return null;
       throw new Error('这条记录已删除。请先复制草稿，再取消修改。');
     }
     if (!sameRevision(base, current)) {
+      if (!draft) throw new Error('这条记录已更新，请核对后重新确认删除。');
       throw new Error('这条记录已更新。请先复制草稿，再取消修改并重新打开最新版。');
     }
     // A sync may have added history without changing the current revision.
-    const next = editEntry(current, draft, deviceId);
+    const next = draft ? editEntry(current, draft, deviceId) : deleteEntry(current, deviceId);
     if (next === current) return null;
     await Promise.all([tx.store.put(next), tx.done]);
     return next;
@@ -67,6 +77,21 @@ export class LifeLogRepository {
     if (!entries.length) return;
     const tx = this.db.transaction('entries', 'readwrite');
     await Promise.all([...entries.map((entry) => tx.store.put(entry)), tx.done]);
+  }
+
+  async deleteLegacyIfCurrent(base: LegacyDocument): Promise<LegacyDocument[] | null> {
+    const tx = this.db.transaction('legacyDocuments', 'readwrite');
+    const current = await tx.store.get(base.id);
+    if (!current || current.deletedAt != null) return null;
+    if (current.importedAt !== base.importedAt || current.content !== base.content ||
+        current.sourcePath !== base.sourcePath || current.contentHash !== base.contentHash) {
+      throw new Error('历史原稿已更新，请核对后重新确认删除。');
+    }
+    const deletedAt = Date.now();
+    await tx.store.put({ ...current, deletedAt, importedAt: deletedAt });
+    const documents = await tx.store.getAll();
+    await tx.done;
+    return documents;
   }
 
   async allLegacyDocuments(): Promise<LegacyDocument[]> {

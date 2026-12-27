@@ -6,7 +6,6 @@ import {
   planLegacyImport,
   type ImportedLegacyFile
 } from '../domain/legacy';
-import { deleteEntry } from '../domain/merge';
 import { applyImportedPreferences } from '../domain/preferences';
 import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
@@ -555,21 +554,22 @@ export function useLifeLog() {
   );
 
   const removeExisting = useCallback(
-    async (id: string): Promise<void> => {
+    async (base: Entry): Promise<boolean> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
-      await withWriteLock(async () => {
-        const current = await repo.get(id);
-        if (!current) return;
-        const next = deleteEntry(current, deviceIdRef.current);
-        const notice = await saveRow(repo, next);
+      return withWriteLock(async () => {
+        const publish = await prepareRow(repo);
+        const next = await repo.deleteIfCurrent(base, deviceIdRef.current);
+        if (!next) return false;
+        const notice = publish(next);
         markLocalChange();
         const active = readBackground(deviceIdRef.current);
-        if (active?.entryId === id) applyBackground(null);
+        if (active?.entryId === base.id) applyBackground(null);
         notifyPeers(notice);
+        return true;
       });
     },
-    [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]
+    [applyBackground, markLocalChange, notifyPeers, prepareRow, withWriteLock]
   );
 
   const stopBackground = useCallback(async (): Promise<Entry | null> => {
@@ -687,20 +687,12 @@ export function useLifeLog() {
   );
 
   const removeLegacyDocument = useCallback(
-    async (id: string): Promise<boolean> => {
+    async (base: LegacyDocument): Promise<boolean> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       return withWriteLock(async () => {
-        const stored = await repo.allLegacyDocuments();
-        const current = stored.find((document) => document.id === id);
-        if (!current || current.deletedAt) return false;
-        const deletedAt = Date.now();
-        const next = stored.map((document) =>
-          document.id === id
-            ? { ...document, deletedAt, importedAt: deletedAt }
-            : document
-        );
-        await repo.putManyLegacyDocuments(next.filter((document) => document.id === id));
+        const next = await repo.deleteLegacyIfCurrent(base);
+        if (!next) return false;
         applyLegacyDocuments(next);
         markLocalChange();
         notifyPeers();

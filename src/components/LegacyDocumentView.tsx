@@ -125,9 +125,9 @@ export function LegacyDocumentView({
 }: {
   document: LegacyDocument;
   query?: string;
-  onDelete?: () => Promise<void>;
+  onDelete?: (base: LegacyDocument) => Promise<void>;
 }) {
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState<LegacyDocument | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const blocks = useMemo(() => parseLegacyBlocks(document.content), [document.content]);
@@ -183,8 +183,10 @@ export function LegacyDocumentView({
                   setDeleting(true);
                   setDeleteError('');
                   try {
-                    await onDelete();
+                    await onDelete(confirmingDelete);
+                    setConfirmingDelete(null);
                   } catch (error) {
+                    setConfirmingDelete(null);
                     setDeleteError(error instanceof Error ? error.message : String(error));
                     setDeleting(false);
                   }
@@ -196,7 +198,7 @@ export function LegacyDocumentView({
                 type="button"
                 className="text-button"
                 disabled={deleting}
-                onClick={() => setConfirmingDelete(false)}
+                onClick={() => setConfirmingDelete(null)}
               >
                 取消
               </button>
@@ -205,7 +207,7 @@ export function LegacyDocumentView({
             <button
               type="button"
               className="text-button danger-text legacy-delete-button"
-              onClick={() => setConfirmingDelete(true)}
+              onClick={() => { setDeleteError(''); setConfirmingDelete(document); }}
             >
               <Trash2 size={14} /> 删除原稿
             </button>

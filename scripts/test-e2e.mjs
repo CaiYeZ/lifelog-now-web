@@ -2448,6 +2448,8 @@ try {
   watch(editor, 'editor');
   watch(peerEditor, 'peer-editor');
   await editor.goto(BASE);
+  await editor.locator('.mode-tab-now').click();
+  await editor.locator('#background-input').fill('并行删除背景');
   await editor.locator('#items-input').fill('并行编辑原文');
   await editor.locator('.composer-card button[type="submit"]').click();
   await editor.waitForFunction(() => document.querySelector('#items-input')?.value === '');
@@ -2457,6 +2459,26 @@ try {
     await tab.locator('.edit-form textarea').first().fill(text);
   };
   for (const tab of [editor, peerEditor]) await tab.goto(BASE + '#/today');
+  await editor.locator('.agenda-row').click();
+  await editor.getByRole('button', { name: '删除', exact: true }).click();
+  await openEditor(peerEditor, '删除确认期间的新版本');
+  await peerEditor.locator('.edit-form .primary-button').click();
+  await editor.locator('.agenda-row').filter({ hasText: '删除确认期间的新版本' }).waitFor();
+  const deleteState = () => editor.evaluate(() => ({
+    pending: localStorage.getItem('lifelog.pendingSaves.v1'),
+    background: Object.keys(localStorage).filter(key => key.startsWith('lifelog.activeBackground.v1'))
+      .map(key => localStorage.getItem(key))
+  }));
+  const beforeDelete = await deleteState();
+  assert.equal(beforeDelete.background.length, 1);
+  await editor.locator('.danger-button').click();
+  await editor.locator('.agenda-delete-confirm').waitFor({ state: 'detached' });
+  assert.deepEqual(await deleteState(), beforeDelete);
+  await toast(editor, '记录已更新');
+  await editor.reload();
+  await editor.locator('.agenda-row').filter({ hasText: '删除确认期间的新版本' }).waitFor();
+  await peerEditor.reload();
+  pass('旧删除确认不删除其他页面的新修订，不增加待同步计数或清空背景');
   await openEditor(editor, '尚未提交的草稿');
   await openEditor(peerEditor, '另一页先保存');
   await peerEditor.locator('.edit-form .primary-button').click();

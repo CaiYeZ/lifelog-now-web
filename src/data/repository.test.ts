@@ -43,6 +43,46 @@ function make(text: string) {
 }
 
 describe('IndexedDB repository', () => {
+  it('serializes edits and deletion, preserves history and ignores repeated deletion', async () => {
+    const repo = await LifeLogRepository.open('delete-' + crypto.randomUUID());
+    opened.push(repo);
+    const base = make('原文');
+    await repo.put(base);
+    const results = await Promise.allSettled([
+      repo.editIfCurrent(base, make('新版本'), 'peer'),
+      repo.deleteIfCurrent(base, 'local')
+    ]);
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
+    const newer = (await repo.get(base.id))!;
+    expect(newer.items).toEqual(['新版本']);
+    expect(newer.deletedAt).toBeNull();
+    const deleted = await repo.deleteIfCurrent(newer, 'local');
+    expect(deleted?.history.map(row => row.items)).toEqual([['原文'], ['新版本']]);
+    expect(deleted?.deletedAt).toEqual(expect.any(Number));
+    expect(await repo.deleteIfCurrent(newer, 'peer')).toBeNull();
+    expect(await repo.get(base.id)).toEqual(deleted);
+  });
+
+  it('rejects stale manuscript deletion after a snapshot merge', async () => {
+    const repo = await LifeLogRepository.open('legacy-delete-' + crypto.randomUUID());
+    opened.push(repo);
+    const base = createLegacyDocument({
+      dayKey: '2026-12-24', sourcePath: '2026-12-24.md', content: '原稿'
+    });
+    await repo.putManyLegacyDocuments([base]);
+    const newer = createLegacyDocument({
+      dayKey: base.dayKey, sourcePath: base.sourcePath, content: '更新后的原稿'
+    });
+    await repo.mergeSnapshot([], [{ ...newer, importedAt: base.importedAt + 1 }]);
+    await expect(repo.deleteLegacyIfCurrent(base)).rejects.toThrow('原稿已更新');
+    const [current] = await repo.allLegacyDocuments();
+    expect(current.content).toBe(newer.content);
+    const deleted = await repo.deleteLegacyIfCurrent(current);
+    expect(deleted?.[0].deletedAt).toEqual(expect.any(Number));
+    expect(deleted?.[0].history).toEqual(current.history);
+    expect(await repo.deleteLegacyIfCurrent(current)).toBeNull();
+  });
+
   it('rejects a stale draft after a Drive merge, including equal revision numbers', async () => {
     const repo = await LifeLogRepository.open('sync-edit-' + crypto.randomUUID());
     opened.push(repo);
