@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { changedRows, deleteEntry, editEntry, mergeCollections, sameRevision } from '../domain/merge';
-import { mergeLegacyDocuments } from '../domain/legacy';
+import { mergeLegacyDocuments, planLegacyImport, type ImportedLegacyFile, type LegacyImportBase } from '../domain/legacy';
 import type { Entry, LegacyDocument, LogDraft } from '../domain/types';
 
 interface LifeLogSchema extends DBSchema {
@@ -92,6 +92,35 @@ export class LifeLogRepository {
     const documents = await tx.store.getAll();
     await tx.done;
     return documents;
+  }
+
+  // Date eligibility, preview validation and writes must share one transaction.
+  async importLegacyIfCurrent(files: ImportedLegacyFile[], expected: LegacyImportBase) {
+    const tx = this.db.transaction(['entries', 'legacyDocuments'], 'readwrite');
+    const docs = tx.objectStore('legacyDocuments');
+    const [entries, stored] = await Promise.all([tx.objectStore('entries').getAll(), docs.getAll()]);
+    const recorded = entries.filter(row => row.deletedAt === null).map(row => row.dayKey);
+    const plan = planLegacyImport(stored, files, Date.now(), recorded);
+    if (plan.base.size !== expected.size) return null;
+    for (const [id, current] of plan.base) {
+      const before = expected.get(id);
+      if (before === undefined || before?.importedAt !== current?.importedAt ||
+          before?.content !== current?.content || before?.contentHash !== current?.contentHash ||
+          before?.sourcePath !== current?.sourcePath || before?.deletedAt !== current?.deletedAt) {
+        return null;
+      }
+    }
+    // Rebuild from stored documents to retain any history added by a sync.
+    const writes = [tx.done] as Promise<unknown>[];
+    try {
+      for (const doc of [...plan.additions, ...plan.updates]) writes.push(docs.put(doc));
+    } catch (error) {
+      tx.abort();
+      await Promise.allSettled(writes);
+      throw error;
+    }
+    await Promise.all(writes);
+    return plan;
   }
 
   async allLegacyDocuments(): Promise<LegacyDocument[]> {

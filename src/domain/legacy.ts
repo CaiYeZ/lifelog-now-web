@@ -18,7 +18,11 @@ export interface ImportedLegacyFile {
   content: string;
 }
 
+// Only eligible dates are present. A null value means a previewed addition.
+export type LegacyImportBase = Map<string, LegacyDocument | null>;
+
 export interface LegacyImportPlan {
+  base: LegacyImportBase;
   additions: LegacyDocument[];
   updates: LegacyDocument[];
   unchanged: LegacyDocument[];
@@ -96,6 +100,7 @@ export function planLegacyImport(
   }
 
   const existing = new Map(existingDocuments.map((document) => [document.id, document]));
+  const base: LegacyImportBase = new Map();
   const additions: LegacyDocument[] = [];
   const updates: LegacyDocument[] = [];
   const unchanged: LegacyDocument[] = [];
@@ -108,6 +113,7 @@ export function planLegacyImport(
     }
     const id = legacyDocumentId(dayKey);
     const current = existing.get(id);
+    base.set(id, current ?? null);
     const normalized = normalizeLegacyContent(file.content);
     const contentHash = legacyContentHash(normalized);
     if (!current) {
@@ -142,6 +148,7 @@ export function planLegacyImport(
   }
 
   return {
+    base,
     additions,
     updates,
     unchanged,

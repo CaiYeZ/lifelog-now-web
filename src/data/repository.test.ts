@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEntry } from '../domain/entries';
-import { createLegacyDocument } from '../domain/legacy';
+import { createLegacyDocument, planLegacyImport } from '../domain/legacy';
 import { LifeLogRepository } from './repository';
 
   it('merges a stale snapshot with a newer edit and an addition from another tab', async () => {
@@ -43,6 +43,48 @@ function make(text: string) {
 }
 
 describe('IndexedDB repository', () => {
+  it('rejects an outdated update even when the preview counts still match', async () => {
+    const repo = await LifeLogRepository.open('preview-update-' + crypto.randomUUID());
+    opened.push(repo);
+    const file = { dayKey: '2026-12-25', sourcePath: '2026-12-25.md', content: '预览文字' };
+    const original = createLegacyDocument({ ...file, content: '原版' }, 100);
+    await repo.putManyLegacyDocuments([original]);
+    const expected = planLegacyImport([original], [file]).base;
+    const remote = createLegacyDocument({ ...file, content: '同步版本' }, 200);
+    await repo.mergeSnapshot([], [remote]);
+    const merged = await repo.allLegacyDocuments();
+    expect(await repo.importLegacyIfCurrent([file], expected)).toBeNull();
+    expect(await repo.allLegacyDocuments()).toEqual(merged);
+    const updatedPreview = planLegacyImport(merged, [file]);
+    const deleted = await repo.deleteLegacyIfCurrent(merged[0]);
+    expect(await repo.importLegacyIfCurrent([file], updatedPreview.base)).toBeNull();
+    expect(await repo.allLegacyDocuments()).toEqual(deleted);
+  });
+
+  it('serializes import against peer writes and compares eligible dates, not just totals', async () => {
+    const name = 'preview-days-' + crypto.randomUUID();
+    const repo = await LifeLogRepository.open(name);
+    opened.push(repo);
+    const peer = await LifeLogRepository.open(name);
+    const entry = make('另一页保存的记录');
+    const files = [entry.dayKey, '2026-12-24'].map(dayKey => ({
+      dayKey, sourcePath: dayKey + '.md', content: dayKey
+    }));
+    const expected = planLegacyImport([], files, 100, ['2026-12-24']).base;
+    try {
+      const [, plan] = await Promise.all([peer.put(entry), repo.importLegacyIfCurrent(files, expected)]);
+      expect(plan).toBeNull();
+      expect(await repo.allLegacyDocuments()).toEqual([]);
+      expect(await repo.get(entry.id)).toEqual(entry);
+      const revised = planLegacyImport([], files, 200, [entry.dayKey]);
+      const accepted = await repo.importLegacyIfCurrent(files, revised.base);
+      expect(accepted?.additions.map(doc => doc.dayKey)).toEqual(['2026-12-24']);
+      expect(accepted?.skippedRecorded).toEqual([files[0]]);
+    } finally {
+      peer.close();
+    }
+  });
+
   it('serializes edits and deletion, preserves history and ignores repeated deletion', async () => {
     const repo = await LifeLogRepository.open('delete-' + crypto.randomUUID());
     opened.push(repo);

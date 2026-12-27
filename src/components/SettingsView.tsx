@@ -22,6 +22,7 @@ import { makeBackupFile } from '../domain/backup';
 import {
   countLegacyTimeBlocks,
   planLegacyImport,
+  type LegacyImportBase,
   type ImportedLegacyFile
 } from '../domain/legacy';
 import { renderDailyMarkdown } from '../domain/markdown';
@@ -49,6 +50,7 @@ function messageOf(error: unknown): string {
 }
 
 interface LegacyPreview {
+  base: LegacyImportBase;
   files: ImportedLegacyFile[];
   additions: number;
   updates: number;
@@ -302,6 +304,7 @@ export function SettingsView({
       const skippedDays = new Set(plan.skippedRecorded.map((file) => file.dayKey));
       const eligibleFiles = files.filter((file) => !skippedDays.has(file.dayKey));
       setLegacyPreview({
+        base: plan.base,
         files,
         additions: plan.additions.length,
         updates: plan.updates.length,
@@ -325,7 +328,7 @@ export function SettingsView({
     if (!legacyPreview || busy) return;
     setBusy('legacy-import');
     try {
-      const result = await api.importLegacyDocuments(legacyPreview.files);
+      const result = await api.importLegacyDocuments(legacyPreview.files, legacyPreview.base);
       setLegacyPreview(null);
       showToast(
         `历史原稿已保留：新增 ${result.added} 份，更新 ${result.updated} 份，内容未变 ${result.unchanged} 份${
@@ -333,6 +336,7 @@ export function SettingsView({
         }。`
       );
     } catch (error) {
+      setLegacyPreview(null);
       showToast(`导入原稿失败：${messageOf(error)}`, 'error');
     } finally {
       setBusy(null);

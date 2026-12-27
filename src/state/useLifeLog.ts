@@ -3,7 +3,7 @@ import { LifeLogRepository } from '../data/repository';
 import { parseBackupFile } from '../domain/backup';
 import { createEntry, draftIsEmpty } from '../domain/entries';
 import {
-  planLegacyImport,
+  type LegacyImportBase,
   type ImportedLegacyFile
 } from '../domain/legacy';
 import { applyImportedPreferences } from '../domain/preferences';
@@ -655,22 +655,19 @@ export function useLifeLog() {
 
   const importLegacyDocuments = useCallback(
     async (
-      files: ImportedLegacyFile[]
+      files: ImportedLegacyFile[],
+      expected: LegacyImportBase
     ): Promise<{ added: number; updated: number; unchanged: number; skippedRecorded: number }> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       return withWriteLock(async () => {
-        const [stored, storedEntries] = await Promise.all([
-          repo.allLegacyDocuments(),
-          repo.all()
-        ]);
-        const recordedDays = storedEntries
-          .filter((entry) => entry.deletedAt === null)
-          .map((entry) => entry.dayKey);
-        const plan = planLegacyImport(stored, files, Date.now(), recordedDays);
+        const plan = await repo.importLegacyIfCurrent(files, expected);
+        if (!plan) {
+          await refreshFromRepository();
+          throw new Error('预览后相关日期的记录或原稿已变化，未写入任何原稿，请重新预览。');
+        }
         const touched = [...plan.additions, ...plan.updates];
         if (touched.length) {
-          await repo.putManyLegacyDocuments(touched);
           applyLegacyDocuments(plan.next);
           markLocalChange(touched.length);
           notifyPeers();
@@ -683,7 +680,7 @@ export function useLifeLog() {
         };
       });
     },
-    [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
+    [applyLegacyDocuments, markLocalChange, notifyPeers, refreshFromRepository, withWriteLock]
   );
 
   const removeLegacyDocument = useCallback(

@@ -2463,6 +2463,55 @@ try {
   pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px；手机端今日页标题与其他页面一致');
 
   console.log('\n[15] 跨页同步与会话过期（模拟 Drive）');
+  const importContext = await browser.newContext();
+  const previewFolder = async texts => {
+    const tab = await importContext.newPage();
+    watch(tab, 'legacy-preview');
+    await tab.addInitScript(contents => {
+      window.showDirectoryPicker = async () => ({
+        async *values() {
+          for (const [index, text] of contents.entries()) {
+            yield { kind: 'file', name: '2025-01-0' + (index + 1) + '.md',
+              getFile: async () => new File([text], 'sample.md') };
+          }
+        }
+      });
+    }, texts);
+    await tab.goto(BASE + '#/settings');
+    await tab.locator('.legacy-import-actions button').click();
+    await tab.locator('.legacy-import-preview').waitFor();
+    return tab;
+  };
+  const importer = await previewFolder(['之前预览的原稿', '不可部分导入']);
+  const otherImporter = await previewFolder(['另一个页面刚导入的原稿']);
+  await otherImporter.getByText('确认导入 1 份').click();
+  await toast(otherImporter, '历史原稿已保留');
+  await importer.locator('#settings-legacy .connection-pill').filter({ hasText: '已保留 1 份' }).waitFor();
+  const pendingImport = () => importer.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1'));
+  const initialCount = await pendingImport();
+  await importer.getByText('确认导入 2 份').click();
+  await toast(importer, '请重新预览');
+  assert.equal(await importer.locator('.legacy-import-preview').count(), 0);
+  const readManuscripts = async () => {
+    await importer.reload();
+    const [download] = await Promise.all([
+      importer.waitForEvent('download'),
+      importer.getByRole('button', { name: '导出 JSON' }).click()
+    ]);
+    return JSON.parse(fs.readFileSync(await download.path(), 'utf8')).legacyDocuments;
+  };
+  const remaining = await readManuscripts();
+  assert.deepEqual(remaining.map(doc => doc.content), ['另一个页面刚导入的原稿']);
+  assert.equal(await pendingImport(), initialCount);
+  await importer.locator('.legacy-import-actions button').click();
+  await importer.getByText('确认导入 2 份').click();
+  await toast(importer, '新增 1 份，更新 1 份');
+  const imported = await readManuscripts();
+  assert.equal(imported.length, 2);
+  assert.equal(imported[0].history[0].content, '另一个页面刚导入的原稿');
+  await importContext.close();
+  pass('另一页导入后拒绝已过期的整批原稿预览，重新核对后更新并保留历史');
+
   const editContext = await browser.newContext();
   const editor = await editContext.newPage();
   const peerEditor = await editContext.newPage();
