@@ -249,6 +249,22 @@ export default function App() {
     }
   };
 
+  if (api.storageError) {
+    return (
+      <main className="splash">
+        <div className="brand-seal brand-seal-large">记</div>
+        <div className="storage-warning" role="alert">
+          <strong>无法确认本机记录，已暂停写入和同步。</strong>
+          <p>记录库加载失败，请重试。若仍无法打开，请勿清除浏览器数据。</p>
+          <p>{api.storageError}</p>
+        </div>
+        <button type="button" className="primary-button" onClick={() => window.location.reload()}>
+          重新打开记录库
+        </button>
+      </main>
+    );
+  }
+
   if (!api.ready) {
     return (
       <div className="splash" role="status">
@@ -390,11 +406,6 @@ export default function App() {
       </div>
 
       <main className="main" id="main-content" tabIndex={-1}>
-        {api.storageError && (
-          <div className="storage-warning" role="alert">
-            本机记录库出现问题：{api.storageError}。请不要关闭页面，先到设置里尝试导出备份。
-          </div>
-        )}
         <BackgroundDock api={api} showToast={showToast} hideOnMobileCapture={view === 'capture'} />
         {view === 'capture' && (
           <CaptureView

@@ -2698,6 +2698,52 @@ try {
   await cutoffPage.close();
   pass('结束背景排队跨日并切换时区，按点击时刻归档且新草稿保留');
 
+  const dbPage = await browser.newPage();
+  watch(dbPage, 'storage-failure');
+  await dbPage.addInitScript(() => {
+    const fault = sessionStorage.getItem('simulated-db-fault');
+    if (fault === 'open') {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function(name, ...args) {
+        if (name === 'lifelog-now') throw new DOMException('模拟打开失败', 'UnknownError');
+        return open.call(this, name, ...args);
+      };
+    }
+    if (fault === 'read') {
+      const read = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function(...args) {
+        if (this.name === 'entries') throw new DOMException('模拟读取失败', 'UnknownError');
+        return read.apply(this, args);
+      };
+    }
+  });
+  await dbPage.goto(BASE);
+  await dbPage.locator('#items-input').fill('故障前已保存');
+  await dbPage.locator('.composer-card button[type="submit"]').click();
+  await dbPage.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+  await dbPage.locator('#items-input').fill('故障前草稿');
+  await dbPage.goto(BASE + '#/today');
+  await dbPage.locator('.timeline-item').filter({ hasText: '故障前已保存' }).waitFor();
+  for (const fault of ['open', 'read']) {
+    await dbPage.evaluate(value => sessionStorage.setItem('simulated-db-fault', value), fault);
+    await dbPage.reload();
+    await dbPage.getByRole('alert').filter({ hasText: '无法确认本机记录' }).waitFor();
+    assert.equal(await dbPage.locator('.empty-day, .timeline-item, .composer-card').count(), 0);
+    await dbPage.goto(BASE + '#/settings');
+    assert.equal(await dbPage.locator('.settings-view, .side-nav-item').count(), 0);
+    assert.equal(await dbPage.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1')), '1');
+    await dbPage.evaluate(() => sessionStorage.removeItem('simulated-db-fault'));
+    await dbPage.getByRole('button', { name: '重新打开记录库' }).click();
+    await dbPage.locator('.settings-view').waitFor();
+    await dbPage.goto(BASE + '#/capture');
+    assert.equal(await dbPage.locator('#items-input').inputValue(), '故障前草稿');
+    await dbPage.goto(BASE + '#/today');
+    await dbPage.locator('.timeline-item').filter({ hasText: '故障前已保存' }).waitFor();
+    assert.equal(await dbPage.locator('.timeline-item').count(), 1);
+  }
+  await dbPage.close();
+  pass('打开或读取记录库失败不会显示空库，重试后原记录、待同步计数与落笔草稿保留');
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

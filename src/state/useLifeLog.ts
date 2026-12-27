@@ -409,8 +409,10 @@ export function useLifeLog() {
       })
       .catch((error) => {
         if (disposed) return;
-        setStorageError(`无法打开本机记录库：${errorText(error)}`);
-        setReady(true);
+        repository?.close();
+        repository = null;
+        repositoryRef.current = null;
+        setStorageError(errorText(error));
       });
     return () => {
       disposed = true;
