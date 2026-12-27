@@ -2651,6 +2651,53 @@ try {
   await preferencePage.close();
   pass('偏好写入失败时保留已合并记录并回退偏好，重试不重复记录或待同步计数');
 
+  const cutoffPage = await browser.newPage();
+  watch(cutoffPage, 'cutoff');
+  const zoneSession = await cutoffPage.context().newCDPSession(cutoffPage);
+  await zoneSession.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' });
+  const stopTime = new Date('2026-12-25T03:59:59+08:00');
+  await cutoffPage.clock.setFixedTime(new Date('2026-12-25T03:55:00+08:00'));
+  await cutoffPage.goto(BASE);
+  await cutoffPage.locator('.mode-tab-now').click();
+  await cutoffPage.locator('#background-input').fill('跨日播放');
+  await cutoffPage.locator('.composer-card button[type="submit"]').click();
+  await cutoffPage.locator('.background-dock-stop').waitFor();
+  await cutoffPage.clock.setFixedTime(stopTime);
+  await cutoffPage.evaluate(() => new Promise(ready => {
+    void navigator.locks.request('lifelog-write', () => new Promise(release => {
+      window.releaseCutoff = release;
+      ready(true);
+    }));
+  }));
+  try {
+    await cutoffPage.locator('.background-dock-stop').click();
+    await cutoffPage.waitForFunction(async () =>
+      (await navigator.locks.query()).pending.some(lock => lock.name === 'lifelog-write'));
+    await cutoffPage.locator('#items-input').fill('排队期间的新草稿');
+    await cutoffPage.clock.setFixedTime(new Date('2026-12-25T04:00:01+08:00'));
+    await zoneSession.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+  } finally {
+    await cutoffPage.evaluate(() => window.releaseCutoff());
+  }
+  await cutoffPage.locator('.background-dock').waitFor({ state: 'detached' });
+  await cutoffPage.reload();
+  assert.equal(await cutoffPage.locator('#items-input').inputValue(), '排队期间的新草稿');
+  await cutoffPage.goto(BASE + '#/settings');
+  const [cutoffBackup] = await Promise.all([
+    cutoffPage.waitForEvent('download'),
+    cutoffPage.getByRole('button', { name: '导出 JSON' }).click()
+  ]);
+  const cutoffRows = JSON.parse(fs.readFileSync(await cutoffBackup.path(), 'utf8')).entries;
+  assert.equal(cutoffRows.length, 2);
+  assert.equal(cutoffRows.find(row => row.mode === 'now').dayKey, '2026-12-24');
+  const stopped = cutoffRows.find(row => row.mode === 'cutoff');
+  assert.deepEqual([stopped.dayKey, stopped.offsetMinutes, stopped.observedAt],
+    ['2026-12-24', -480, stopTime.getTime()]);
+  await cutoffPage.goto(BASE + '#/today/2026-12-24');
+  await cutoffPage.locator('.timeline-item').filter({ hasText: '结束背景播放：跨日播放' }).waitFor();
+  await cutoffPage.close();
+  pass('结束背景排队跨日并切换时区，按点击时刻归档且新草稿保留');
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

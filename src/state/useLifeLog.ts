@@ -594,16 +594,19 @@ export function useLifeLog() {
   const stopBackground = useCallback(async (): Promise<Entry | null> => {
     const repo = repositoryRef.current;
     if (!repo) throw new Error('本机记录库尚未准备好。');
+    // Queue the write, not the observation: both day boundary and time zone can change.
+    const now = new Date();
+    const observedAt = now.getTime();
+    const offsetMinutes = now.getTimezoneOffset();
+    const dayKey = dayKeyAt(observedAt, offsetMinutes, settingsRef.current.dayBoundaryHour);
     return withWriteLock(async () => {
       const active = readBackground(deviceIdRef.current);
       if (!active || !activeBackground || backgroundStopId(active) !== backgroundStopId(activeBackground)) {
         restoreBackground();
         return null;
       }
-      const now = new Date();
-      const dayKey = dayKeyAt(now.getTime(), now.getTimezoneOffset(), settingsRef.current.dayBoundaryHour);
       const publish = await prepareRow(repo);
-      const saved = await repo.finishBackground(active, now, dayKey, deviceIdRef.current);
+      const saved = await repo.finishBackground(active, { observedAt, offsetMinutes, dayKey }, deviceIdRef.current);
       if (saved) {
         const notice = publish(saved);
         markLocalChange();

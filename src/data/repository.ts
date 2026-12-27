@@ -58,7 +58,11 @@ export class LifeLogRepository {
     await this.db.put('entries', entry);
   }
 
-  async finishBackground(active: ActiveBackground, now: Date, dayKey: string, deviceId: string): Promise<Entry | null> {
+  async finishBackground(
+    active: ActiveBackground,
+    at: Pick<Entry, 'observedAt' | 'offsetMinutes' | 'dayKey'>,
+    deviceId: string
+  ): Promise<Entry | null> {
     const tx = this.db.transaction('entries', 'readwrite');
     const id = backgroundStopId(active);
     // Even an edited or later deleted cutoff means this start has already ended.
@@ -68,11 +72,12 @@ export class LifeLogRepository {
     const label = source?.background ?? active.label;
     const kind = source ? source.backgroundKind : active.kind;
     const entry = createEntry({
-      now, dayKey, mode: 'cutoff',
+      observedAt: at.observedAt, dayKey: at.dayKey, mode: 'cutoff',
       items: [(kind === 'waiting' ? '结束等待：' : '结束背景播放：') + label],
       note: '', background: null, location: null
     }, deviceId);
     entry.id = id;
+    entry.offsetMinutes = at.offsetMinutes;
     await Promise.all([tx.store.add(entry), tx.done]);
     return entry;
   }

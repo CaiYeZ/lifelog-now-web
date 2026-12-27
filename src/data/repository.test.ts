@@ -53,10 +53,12 @@ describe('IndexedDB repository', () => {
       since: source.observedAt, offsetMinutes: source.offsetMinutes };
     try {
       await repo.put(source);
-      const stop = (db: LifeLogRepository) => db.finishBackground(marker, new Date(), source.dayKey, 'device');
+      const at = { observedAt: Date.parse('2026-12-26T03:59:59+08:00'), offsetMinutes: -480, dayKey: '2026-12-25' };
+      const stop = (db: LifeLogRepository) => db.finishBackground(marker, at, 'device');
       const results = await Promise.all([stop(repo), stop(peer)]);
       expect(results.filter(Boolean)).toHaveLength(1);
       const cutoff = results.find(row => row !== null)!;
+      expect(cutoff).toMatchObject(at);
       expect(cutoff.items).toEqual(['结束背景播放：音乐']);
       const deleted = await peer.deleteIfCurrent(cutoff, 'device');
       expect(await stop(repo)).toBeNull();
@@ -77,7 +79,7 @@ describe('IndexedDB repository', () => {
       await repo.put(source);
       if (deleted) await repo.deleteIfCurrent(source, 'peer');
       else await repo.editIfCurrent(source, { ...source, background: '新标题' }, 'peer');
-      const cutoff = await repo.finishBackground(marker, new Date(), source.dayKey, 'device');
+      const cutoff = await repo.finishBackground(marker, { ...source, observedAt: source.observedAt + 1000 }, 'device');
       if (deleted) expect(cutoff).toBeNull();
       else expect(cutoff?.items).toEqual(['结束背景播放：新标题']);
     }
