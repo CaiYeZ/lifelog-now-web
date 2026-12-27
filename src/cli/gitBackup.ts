@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
@@ -54,23 +55,38 @@ export function commitGeneratedFiles(options: {
 
   must(git(root, ['add', '--', ...relativePaths]), '暂存生成文件');
   const changed = git(root, ['diff', '--cached', '--quiet', '--', ...relativePaths]);
+  // Bind a retry to this exact commit, branch, destination and archive set.
+  // Store only a digest in local Git config, never the remote URL.
+  const pendingKey = 'lifelog.pendingArchivePush';
+  function pushArchive(retry: boolean) {
+    const oid = must(git(root, ['rev-parse', 'HEAD']), '读取归档提交');
+    const branch = must(git(root, ['symbolic-ref', 'HEAD']), '读取当前分支');
+    const target = must(git(root, ['remote', 'get-url', '--push', '--all', 'origin']), '读取推送目标');
+    const key = createHash('sha256').update(JSON.stringify([oid, branch, target, [...relativePaths].sort()])).digest('hex');
+    if (retry && git(root, ['config', '--local', '--get', pendingKey]).stdout !== key) return null;
+    must(git(root, ['config', '--local', pendingKey, key]), '记录待推送归档');
+    const push = git(root, ['push', 'origin', `${oid}:${branch}`]);
+    const commit = oid.slice(0, 10);
+    if (push.status !== 0) {
+      throw new Error(`已在本地提交 ${commit}，但推送到 GitHub 失败：${push.stderr || push.stdout}`);
+    }
+    git(root, ['config', '--local', '--unset', pendingKey]);
+    return { commit, pushed: true, detail: `已推送归档 ${commit}。` };
+  }
+
   if (changed.status === 0) {
+    if (options.push && git(root, ['config', '--local', '--get', pendingKey]).status === 0) {
+      const result = pushArchive(true);
+      if (result) return result;
+      throw new Error('待推送归档与当前提交、分支、目标或文件列表不一致，请核对后手动推送。');
+    }
     return { commit: null, pushed: false, detail: '生成内容与 Git 中的版本相同，无需提交' };
   }
   if (changed.status !== 1) throw new Error(`检查 Git 差异失败：${changed.stderr}`);
 
   // --only makes a partial commit of the listed paths. Other staged files are not included.
   must(git(root, ['commit', '--only', '-m', options.message, '--', ...relativePaths]), '创建 Git 提交');
+  if (options.push) return pushArchive(false)!;
   const commit = must(git(root, ['rev-parse', '--short', 'HEAD']), '读取提交编号');
-  let pushed = false;
-  let detail = `已提交 ${commit}，其他未提交的更改没有被包含。`;
-  if (options.push) {
-    const push = git(root, ['push', 'origin', 'HEAD']);
-    if (push.status !== 0) {
-      throw new Error(`已在本地提交 ${commit}，但推送到 GitHub 失败：${push.stderr || push.stdout}`);
-    }
-    pushed = true;
-    detail = `已提交并推送 ${commit}。`;
-  }
-  return { commit, pushed, detail };
+  return { commit, pushed: false, detail: `已提交 ${commit}，其他未提交的更改没有被包含。` };
 }

@@ -1,4 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { mergeCollections } from '../domain/merge';
+import { mergeLegacyDocuments } from '../domain/legacy';
 import type { Entry, LegacyDocument } from '../domain/types';
 
 interface LifeLogSchema extends DBSchema {
@@ -61,6 +63,26 @@ export class LifeLogRepository {
       ...documents.map((document) => tx.store.put(structuredClone(document))),
       tx.done
     ]);
+  }
+
+  // Read and merge inside one transaction, including on browsers without Web Locks.
+  async mergeSnapshot(incoming: Entry[], legacy: LegacyDocument[]) {
+    const tx = this.db.transaction(['entries', 'legacyDocuments'], 'readwrite');
+    const rows = tx.objectStore('entries');
+    const docs = tx.objectStore('legacyDocuments');
+    const [stored, manuscripts] = await Promise.all([rows.getAll(), docs.getAll()]);
+    const merged = mergeCollections(stored, incoming);
+    const combined = mergeLegacyDocuments(manuscripts, legacy);
+    await Promise.all([
+      ...(merged.changedLocal ? merged.entries.map(row => rows.put(row)) : []),
+      ...(combined.changedLocal ? combined.documents.map(doc => docs.put(doc)) : []),
+      tx.done
+    ]);
+    return {
+      entries: merged.entries,
+      legacyDocuments: combined.documents,
+      changed: merged.changedLocal || combined.changedLocal
+    };
   }
 
   async clear(): Promise<void> {

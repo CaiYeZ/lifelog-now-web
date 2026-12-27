@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEntry } from './entries';
 import { editEntry } from './merge';
-import { generateMarkdownFiles, renderDailyMarkdown, renderEntryMarkdown } from './markdown';
+import { generateMarkdownFiles, renderDailyMarkdown, renderEntryMarkdown, sortEntries, upsertSorted } from './markdown';
 import type { Entry, NewEntryInput } from './types';
 
 function make(input: Partial<NewEntryInput>, id = 'x'): Entry {
@@ -22,6 +22,16 @@ function make(input: Partial<NewEntryInput>, id = 'x'): Entry {
 }
 
 describe('Typora Markdown projection', () => {
+  it('matches full sorting for incremental saves, ties and time edits', () => {
+    const first = make({}, 'a');
+    const other = { ...first, id: 'b' };
+    const rows = upsertSorted([other], first);
+    expect(rows).toEqual([first, other]);
+    const edited = { ...first, observedAt: first.observedAt + 60_000 };
+    expect(upsertSorted(rows, edited)).toEqual(sortEntries([edited, other]));
+    expect(rows).toEqual([first, other]);
+  });
+
   it('keeps the familiar cutoff heading, bullets and interleaved quote', () => {
     const entry = make({
       observedAt: new Date(2026, 11, 25, 17, 25, 0).getTime(),

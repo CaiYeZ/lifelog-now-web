@@ -10,8 +10,9 @@
  *
  * `self.__WB_MANIFEST` is injected at build time by vite-plugin-pwa.
  */
-const CACHE_NAME = `lifelog-shell-${__LIFELOG_BUILD_ID__}`;
 const scope = self.registration.scope;
+const cachePrefix = `lifelog-shell-${encodeURIComponent(scope)}:`;
+const CACHE_NAME = cachePrefix + __LIFELOG_BUILD_ID__;
 const indexUrl = new URL('index.html', scope).href;
 const rootUrl = new URL('./', scope).href;
 const shellFiles = [
@@ -56,7 +57,7 @@ self.addEventListener('activate', (event) => {
           .filter(
             (name) =>
               name !== CACHE_NAME &&
-              (name.startsWith('lifelog-shell-') || name.startsWith('workbox-precache-'))
+              name.startsWith(cachePrefix)
           )
           .map((name) => caches.delete(name))
       );
@@ -91,7 +92,7 @@ async function handleAsset(request) {
   const cache = await caches.open(CACHE_NAME);
   const url = new URL(request.url);
   const refreshedOnEveryOnlineLoad =
-    url.pathname.endsWith('/app.js') || url.pathname.endsWith('/styles.css');
+    url.pathname.includes('/chunk-') || url.pathname.endsWith('/app.js') || url.pathname.endsWith('/styles.css');
   if (refreshedOnEveryOnlineLoad) {
     // The deployed file names are stable for simple GitHub uploads. After a
     // release, an online refresh must get the new JS/CSS immediately rather
@@ -120,7 +121,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (!url.href.startsWith(scope)) return;
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(request));
     return;

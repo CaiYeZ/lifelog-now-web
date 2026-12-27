@@ -12,6 +12,39 @@ import {
   type SnapshotRemote
 } from './drive';
 
+  it('retries first upload with metadata and content in one request', async () => {
+    const name = snapshotName('A');
+    let attempts = 0;
+    const remote = new GoogleDriveRemote('token', 'folder', async (url, init) => {
+      if (String(url).includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+      expect(String(url)).toContain('uploadType=multipart');
+      expect(init?.method).toBe('POST');
+      const type = new Headers(init?.headers).get('Content-Type')!;
+      expect(type).toMatch(/^multipart\/related; boundary=/);
+      const parts = String(init?.body).split('--' + type.split('boundary=')[1]);
+      expect(parts).toHaveLength(4);
+      expect(JSON.parse(parts[1].split('\r\n\r\n')[1])).toMatchObject({ name, parents: ['folder'] });
+      expect(parts[2]).toContain('{"note":"中文"}');
+      if (++attempts === 1) throw new Error('offline');
+      return Response.json({ id: 'file', name });
+    });
+    await expect(remote.upload(name, '{"note":"中文"}')).rejects.toThrow('offline');
+    await expect(remote.upload(name, '{"note":"中文"}')).resolves.toEqual({ id: 'file', name });
+  });
+
+  it('repairs only an empty app-marked placeholder', async () => {
+    const remote = new MemoryRemote();
+    const name = snapshotName('A');
+    remote.files.set(name, { id: 'old', content: '' });
+    await expect(synchronizeSnapshots([], 'A', remote)).rejects.toThrow('无法读取');
+    remote.listSnapshots = async () => [{ id: 'old', name, appProperties: { lifelog: 'sync-device-v1' } }];
+    remote.files.get(name)!.content = '{';
+    await expect(synchronizeSnapshots([], 'A', remote)).rejects.toThrow('无法读取');
+    remote.files.get(name)!.content = '';
+    expect((await synchronizeSnapshots([], 'A', remote)).uploaded).toBe(true);
+    expect(remote.files.get(name)?.id).toBe('old');
+  });
+
 class MemoryRemote implements SnapshotRemote {
   files = new Map<string, { id: string; content: string }>();
   counter = 0;

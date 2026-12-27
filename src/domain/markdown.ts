@@ -11,10 +11,28 @@ export function activeEntries(entries: Entry[]): Entry[] {
   return entries.filter((entry) => entry.deletedAt === null);
 }
 
+function compareEntries(a: Entry, b: Entry): number {
+  return a.observedAt - b.observedAt || a.createdAt - b.createdAt ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 export function sortEntries(entries: Entry[]): Entry[] {
-  return [...entries].sort(
-    (a, b) => a.observedAt - b.observedAt || a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)
-  );
+  return [...entries].sort(compareEntries);
+}
+
+export function upsertSorted(entries: Entry[], entry: Entry): Entry[] {
+  const next = entries.slice();
+  const previous = next.findIndex((row) => row.id === entry.id);
+  if (previous >= 0) next.splice(previous, 1);
+  let low = 0;
+  let high = next.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (compareEntries(next[mid], entry) < 0) low = mid + 1;
+    else high = mid;
+  }
+  next.splice(low, 0, entry);
+  return next;
 }
 
 function renderNote(note: string): string[] {

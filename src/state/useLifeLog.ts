@@ -9,7 +9,7 @@ import {
 } from '../domain/legacy';
 import { deleteEntry, editEntry, mergeCollections, stableStringify } from '../domain/merge';
 import { applyImportedPreferences } from '../domain/preferences';
-import { sortEntries } from '../domain/markdown';
+import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
   normalizeSyncEvery,
   readPendingSaves,
@@ -38,6 +38,7 @@ const SETTINGS_KEY = 'lifelog.settings.v1';
 const DEVICE_KEY = 'lifelog.deviceId.v1';
 const BACKGROUND_KEY = 'lifelog.activeBackground.v1';
 const TOKEN_KEY = 'lifelog.driveToken.v1';
+const WRITE_KEY = 'lifelog.lastEntryWrite';
 const DIRTY_KEY = 'lifelog.dirty.v1';
 
 function getDeviceId(): string {
@@ -228,8 +229,10 @@ export function useLifeLog() {
   /** Signature of the last automatic attempt that failed, so errors do not retry in a loop. */
   const failedAutoSyncRef = useRef<string | null>(null);
 
-  const applyEntries = useCallback((next: Entry[]) => {
-    const sorted = sortEntries(next);
+  const lastWrite = useRef<string | null>(null);
+  const applyEntries = useCallback((next: Entry[], writeId: string | null = null) => {
+    lastWrite.current = writeId;
+    const sorted = writeId ? next : sortEntries(next);
     entriesRef.current = sorted;
     setEntries(sorted);
   }, []);
@@ -254,6 +257,18 @@ export function useLifeLog() {
     }
     return task();
   }, []);
+
+  // Under lifelog-write, a matching token proves no other tab wrote since our
+  // last save, even if its BroadcastChannel notification hasn't arrived yet.
+  const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
+    const cached = navigator.locks && lastWrite.current &&
+      lastWrite.current === localStorage.getItem(WRITE_KEY);
+    const writeId = crypto.randomUUID();
+    localStorage.setItem(WRITE_KEY, writeId);
+    const base = cached ? entriesRef.current : sortEntries(await repo.all());
+    await repo.put(entry);
+    applyEntries(upsertSorted(base, entry), writeId);
+  }, [applyEntries]);
 
   const setDirtyFlag = useCallback((value: boolean) => {
     setDirtyState(value);
@@ -307,6 +322,7 @@ export function useLifeLog() {
     let repository: LifeLogRepository | null = null;
     void LifeLogRepository.open()
       .then(async (repo) => {
+        if (disposed) { repo.close(); return; }
         repository = repo;
         const [stored, storedLegacy] = await Promise.all([
           repo.all(),
@@ -362,13 +378,13 @@ export function useLifeLog() {
     const channel = new BroadcastChannel('lifelog-web-tabs');
     channelRef.current = channel;
     channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type === 'lifelog-changed') void refreshFromRepository();
+      if (event.data?.type === 'lifelog-changed') void withWriteLock(refreshFromRepository);
     };
     return () => {
       channel.close();
       if (channelRef.current === channel) channelRef.current = null;
     };
-  }, [refreshFromRepository]);
+  }, [refreshFromRepository, withWriteLock]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -428,11 +444,7 @@ export function useLifeLog() {
         deviceIdRef.current
       );
       return withWriteLock(async () => {
-        // Read the latest committed rows inside the cross-tab lock; this keeps a
-        // second tab's just-saved entry from disappearing from memory.
-        const stored = await repo.all();
-        await repo.put(entry);
-        applyEntries([...stored, entry]);
+        await saveRow(repo, entry);
         markLocalChange();
         if (entry.mode === 'now' && entry.background) {
           applyBackground({
@@ -447,7 +459,7 @@ export function useLifeLog() {
         return entry;
       });
     },
-    [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]
+    [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]
   );
 
   const editExisting = useCallback(
@@ -462,9 +474,7 @@ export function useLifeLog() {
         if (draftIsEmpty({ ...draft, items: next.items })) {
           throw new Error('记录不能留空；如果不再需要，可以删除这一条。');
         }
-        await repo.put(next);
-        const stored = await repo.all();
-        applyEntries(stored);
+        await saveRow(repo, next);
         markLocalChange();
         const active = readBackground(deviceIdRef.current);
         if (active?.entryId === id) {
@@ -482,7 +492,7 @@ export function useLifeLog() {
         return next;
       });
     },
-    [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]
+    [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]
   );
 
   const removeExisting = useCallback(
@@ -493,15 +503,14 @@ export function useLifeLog() {
         const current = await repo.get(id);
         if (!current) return;
         const next = deleteEntry(current, deviceIdRef.current);
-        await repo.put(next);
-        applyEntries(await repo.all());
+        await saveRow(repo, next);
         markLocalChange();
         const active = readBackground(deviceIdRef.current);
         if (active?.entryId === id) applyBackground(null);
         notifyPeers();
       });
     },
-    [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]
+    [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]
   );
 
   const stopBackground = useCallback(async (): Promise<Entry | null> => {
@@ -532,14 +541,13 @@ export function useLifeLog() {
         },
         deviceIdRef.current
       );
-      await repo.put(entry);
-      applyEntries(await repo.all());
+      await saveRow(repo, entry);
       markLocalChange();
       applyBackground(null);
       notifyPeers();
       return entry;
     });
-  }, [applyBackground, applyEntries, markLocalChange, notifyPeers, withWriteLock]);
+  }, [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]);
 
   const mergeIncoming = useCallback(
     async (
@@ -576,6 +584,7 @@ export function useLifeLog() {
           else if (stableStringify(old) !== stableStringify(document)) legacyUpdated += 1;
         }
         if (result.changedLocal) {
+          localStorage.removeItem(WRITE_KEY);
           await repo.putMany(result.entries);
           applyEntries(result.entries);
         }
@@ -672,7 +681,7 @@ export function useLifeLog() {
     [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
-  const syncWithDrive = useCallback(async (): Promise<SyncResult> => {
+  const runSync = useCallback(async (): Promise<SyncResult> => {
     if (syncingRef.current) throw new Error('正在同步，请稍候。');
     if (!navigator.onLine) throw new Error('现在离线。记录仍保存在本机，联网后再同步。');
     const clientId = settingsRef.current.googleClientId.trim();
@@ -702,21 +711,14 @@ export function useLifeLog() {
         result = await synchronizeSnapshots(entriesRef.current, deviceIdRef.current, remote, {
           deviceName: settingsRef.current.deviceName,
           localLegacyDocuments: legacyDocumentsRef.current,
-          onMerged: async (merged, mergedLegacyDocuments) => {
-            const combined = mergeCollections(merged, entriesRef.current);
-            const combinedLegacy = mergeLegacyDocuments(
-              mergedLegacyDocuments,
-              legacyDocumentsRef.current
-            );
-            await repo.putMany(combined.entries);
-            await repo.putManyLegacyDocuments(combinedLegacy.documents);
+          onMerged: (merged, mergedLegacyDocuments) => withWriteLock(async () => {
+            localStorage.removeItem(WRITE_KEY);
+            const combined = await repo.mergeSnapshot(merged, mergedLegacyDocuments);
             applyEntries(combined.entries);
-            applyLegacyDocuments(combinedLegacy.documents);
-            return {
-              entries: combined.entries,
-              legacyDocuments: combinedLegacy.documents
-            };
-          }
+            applyLegacyDocuments(combined.legacyDocuments);
+            if (combined.changed) notifyPeers();
+            return combined;
+          })
         });
       } catch (error) {
         if (error instanceof DriveRequestError && error.status === 401) {
@@ -757,7 +759,15 @@ export function useLifeLog() {
       syncingRef.current = false;
       setSyncing(false);
     }
-  }, [applyEntries, applyLegacyDocuments, setDirtyFlag, setPendingSaves, updateSettings]);
+  }, [applyEntries, applyLegacyDocuments, setDirtyFlag, setPendingSaves, updateSettings, notifyPeers, withWriteLock]);
+
+  const syncWithDrive = useCallback(async (): Promise<SyncResult> => {
+    if (!navigator.locks) return runSync();
+    return navigator.locks.request('lifelog-drive-sync', { ifAvailable: true }, async lock => {
+      if (!lock) throw new Error('其他页面正在同步，请稍候。');
+      return runSync();
+    });
+  }, [runSync]);
 
   useEffect(() => {
     if (!ready || !connected || !online || !dirty || syncing) return;

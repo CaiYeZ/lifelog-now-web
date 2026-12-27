@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import type { Entry } from '../domain/types';
 import { generateMarkdownFiles } from '../domain/markdown';
 
@@ -23,6 +22,7 @@ export function downloadBackup(backup: { exportedAt: number } & object, dateLabe
 
 export async function buildMarkdownArchive(entries: Entry[]): Promise<Blob> {
   const files = generateMarkdownFiles(entries);
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   for (const file of files) zip.file(file.filename, file.content);
   if (!files.length) {

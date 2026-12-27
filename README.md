@@ -111,7 +111,7 @@
 
 可安装网页应用需要 **HTTPS** 地址，在线版本由 GitHub Pages 提供。构建目录 `site` 只有应用代码，不含日志或密钥。
 
-1. 运行 `npm run build`，得到 [site](site/) 文件夹。这里已经是可直接发布的静态网站，**共 9 个同层文件，没有子文件夹，也不再需要 ZIP 压缩包**。
+1. 运行 `npm run build`，得到 [site](site/) 文件夹。这里已经是可直接发布的静态网站，**共 10 个同层文件，没有子文件夹，也不再需要 ZIP 压缩包**。
 2. 仓库的 [GitHub Actions 工作流](.github/workflows/deploy-pages.yml) 会在推送到 `main` 时执行 `npm ci → npm run build → 上传 site → 部署 GitHub Pages`。不需要手动上传带哈希的散文件。
 3. 安卓 Chrome 打开 <https://caiyez.github.io/lifelog-now-web/>，等页面完全加载一次。
 4. Chrome 菜单 →「安装应用」或「添加到主屏幕」。
@@ -119,7 +119,7 @@
 
 不需要安卓小组件、原生 APK 或电脑端常驻服务。手机和电脑各自保存一份本机数据库，通过 Google Drive 交换快照。
 
-`site/` 使用可读的固定文件名：`index.html`、`app.js`、`styles.css`、`service-worker.js`、`manifest.webmanifest`、`favicon.svg`、三个 PNG 图标。每次构建都会改变 Service Worker 的构建编号，因此即使 JS/CSS 文件名固定，浏览器也能正确发现并替换为新版。`site/` 是生成产物，已被 Git 忽略；需要手工上传到其他 HTTPS 静态托管时，全选其中的 9 个文件即可。
+`site/` 使用可读的固定文件名：`index.html`、`app.js`、`chunk-jszip.min.js`、`styles.css`、`service-worker.js`、`manifest.webmanifest`、`favicon.svg`、三个 PNG 图标。每次构建都会改变 Service Worker 的构建编号，因此即使 JS/CSS 文件名固定，浏览器也能正确发现并替换为新版。`site/` 是生成产物，已被 Git 忽略；需要手工上传到其他 HTTPS 静态托管时，全选其中的 10 个文件即可。
 
 ## 配置 Google Drive
 

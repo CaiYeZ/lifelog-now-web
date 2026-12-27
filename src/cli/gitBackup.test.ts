@@ -5,6 +5,29 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commitGeneratedFiles } from './gitBackup';
 
+  it('retries only the failed archive push without creating another commit', () => {
+    const repo = tmp('retry');
+    const bare = tmp('retry-bare');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    git(repo, ['remote', 'add', 'origin', bare]);
+    const file = path.join(repo, '2026-12-25.md');
+    fs.writeFileSync(file, 'archive\n');
+    const options = { outputDirectory: repo, files: [file], message: 'archive', push: true };
+    expect(() => commitGeneratedFiles(options)).toThrow('推送到 GitHub 失败');
+    const archive = git(repo, ['rev-parse', 'HEAD']);
+    git(bare, ['init', '--bare']);
+    git(repo, ['checkout', '-b', 'unrelated']);
+    git(repo, ['commit', '--allow-empty', '-m', 'unrelated']);
+    expect(() => commitGeneratedFiles(options)).toThrow('不一致');
+    expect(spawnSync('git', ['-C', bare, 'show-ref']).status).toBe(1);
+    git(repo, ['checkout', '-']);
+    expect(commitGeneratedFiles(options).pushed).toBe(true);
+    expect(git(bare, ['rev-parse', 'HEAD'])).toBe(archive);
+    expect(commitGeneratedFiles(options).pushed).toBe(false);
+  });
+
 const temporary: string[] = [];
 
 function tmp(name: string): string {

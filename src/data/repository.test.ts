@@ -4,6 +4,23 @@ import { createEntry } from '../domain/entries';
 import { createLegacyDocument } from '../domain/legacy';
 import { LifeLogRepository } from './repository';
 
+  it('merges a stale snapshot with a newer edit and an addition from another tab', async () => {
+    const name = 'lifelog-tabs-' + crypto.randomUUID();
+    const repo = await LifeLogRepository.open(name);
+    opened.push(repo);
+    const peer = await LifeLogRepository.open(name);
+    const original = make('第一版');
+    const added = make('另一页新增');
+    const cloud = make('云端新增');
+    await peer.putMany([{ ...original, rev: 2, items: ['第二版'] }, added]);
+    peer.close();
+    const result = await repo.mergeSnapshot([original, cloud], []);
+    expect(result.entries).toHaveLength(3);
+    expect((await repo.get(original.id))?.items).toEqual(['第二版']);
+    expect(await repo.get(added.id)).toEqual(added);
+    expect(await repo.get(cloud.id)).toEqual(cloud);
+  });
+
 const opened: LifeLogRepository[] = [];
 
 afterEach(async () => {

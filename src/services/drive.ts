@@ -7,6 +7,7 @@ export interface RemoteFile {
   id: string;
   name: string;
   modifiedTime?: string;
+  appProperties?: { lifelog?: string };
 }
 
 /** The sync algorithm depends only on this tiny interface, making it testable without Google. */
@@ -70,6 +71,12 @@ export async function synchronizeSnapshots(
     } catch (error) {
       if (file.name === ownName) throw error;
       warnings.push(`${file.name} 读取失败，已跳过：${errorMessage(error)}`);
+      continue;
+    }
+    // Older clients created metadata first. Only repair a truly empty
+    // placeholder marked by this app, never malformed nonempty backups.
+    if (file.name === ownName && raw === '' && file.appProperties?.lifelog === 'sync-device-v1') {
+      ownFile ??= file;
       continue;
     }
     let parsed;
@@ -262,7 +269,7 @@ export class GoogleDriveRemote implements SnapshotRemote {
       const params = new URLSearchParams({
         q: `'${escapeQueryValue(folderId)}' in parents and trashed = false`,
         spaces: 'drive',
-        fields: 'nextPageToken,files(id,name,modifiedTime)',
+        fields: 'nextPageToken,files(id,name,modifiedTime,appProperties)',
         pageSize: '1000'
       });
       if (pageToken) params.set('pageToken', pageToken);
@@ -295,24 +302,25 @@ export class GoogleDriveRemote implements SnapshotRemote {
   }
 
   async upload(name: string, content: string, existingId?: string): Promise<RemoteFile> {
-    let id = existingId;
+    const id = existingId;
     if (!id) {
       const folderId = await this.ensureFolder();
+      const boundary = 'lifelog-' + crypto.randomUUID();
+      const metadata = {
+        name, parents: [folderId], mimeType: 'application/json',
+        appProperties: { lifelog: 'sync-device-v1' }
+      };
+      const part = (json: string) =>
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${json}\r\n`;
       const response = await this.check(
-        await this.fetchImpl('https://www.googleapis.com/drive/v3/files?fields=id,name,modifiedTime', {
+        await this.fetchImpl('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime', {
           method: 'POST',
-          headers: this.headers({ 'Content-Type': 'application/json; charset=UTF-8' }),
-          body: JSON.stringify({
-            name,
-            parents: [folderId],
-            mimeType: 'application/json',
-            appProperties: { lifelog: 'sync-device-v1' }
-          })
+          headers: this.headers({ 'Content-Type': `multipart/related; boundary=${boundary}` }),
+          body: part(JSON.stringify(metadata)) + part(content) + `--${boundary}--\r\n`
         }),
         '创建同步快照'
       );
-      const data = (await response.json()) as RemoteFile;
-      id = data.id;
+      return (await response.json()) as RemoteFile;
     }
     const updated = await this.check(
       await this.fetchImpl(
