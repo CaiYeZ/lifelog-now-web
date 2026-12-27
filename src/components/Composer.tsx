@@ -64,7 +64,7 @@ import {
   type BackgroundKind,
   type LogMode
 } from '../domain/types';
-import { useComposerSlot } from '../hooks/useComposerSlot';
+import { storeComposerVersion, useComposerSlot } from '../hooks/useComposerSlot';
 import { useClock } from '../hooks/useClock';
 import type { DraftPreviewData } from './DraftPreview';
 import type { LifeLogApi } from '../state/useLifeLog';
@@ -108,13 +108,14 @@ interface StoredComposerDraft {
   backgroundKind: BackgroundKind;
 }
 
-function readComposerDraft(draftKey: string): StoredComposerDraft | null {
+function readComposerDraft(draftKey: string): (StoredComposerDraft & { raw: string }) | null {
   try {
     const raw = localStorage.getItem(draftKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredComposerDraft>;
     if (parsed.mode !== 'cutoff' && parsed.mode !== 'now' && parsed.mode !== 'start') return null;
     return {
+      raw,
       mode: parsed.mode,
       itemsText: typeof parsed.itemsText === 'string' ? parsed.itemsText : '',
       background: typeof parsed.background === 'string' ? parsed.background : '',
@@ -138,15 +139,15 @@ interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const { key, resume } = useComposerSlot();
-  return key ? <ComposerForm key={key} {...props} draftKey={key} resume={resume} /> : null;
+  const { key, current, resume } = useComposerSlot();
+  return key ? <ComposerForm key={key} {...props} slot={current} resume={resume} /> : null;
 }
 
 function ComposerForm({
-  api, onSaved, showToast, onDraftPreviewChange, draftKey, resume
-}: ComposerProps & { draftKey: string; resume?: () => void }) {
+  api, onSaved, showToast, onDraftPreviewChange, slot, resume
+}: ComposerProps & { slot: { current: string }; resume?: () => void }) {
   const now = useClock();
-  const [restoredDraft] = useState(() => readComposerDraft(draftKey));
+  const [restoredDraft] = useState(() => readComposerDraft(slot.current));
   const [mode, setMode] = useState<LogMode>(restoredDraft?.mode ?? 'cutoff');
   const [itemsText, setItemsText] = useState(restoredDraft?.itemsText ?? '');
   const [background, setBackground] = useState(restoredDraft?.background ?? '');
@@ -357,6 +358,10 @@ function ComposerForm({
   // Keep unfinished typing on this device. A refresh or switching tabs must never
   // silently throw away the details the user came to record.
   useEffect(() => {
+    if (!navigator.locks && restoredDraft && draftVersion.current === 1) {
+      lastStoredDraft.current = restoredDraft.raw;
+      return;
+    }
     const savedLocation = localStorage.getItem(LAST_LOCATION_KEY) ?? '';
     const hasDraft =
       Boolean(itemsText.trim()) ||
@@ -368,11 +373,11 @@ function ComposerForm({
     try {
       if (hasDraft) {
         const serialized = JSON.stringify({ mode, itemsText, background, backgroundKind, attachCurrent, note, location });
-        localStorage.setItem(draftKey, serialized);
+        storeComposerVersion(slot, serialized);
         lastStoredDraft.current = serialized;
-      } else if (lastStoredDraft.current === localStorage.getItem(draftKey)) {
+      } else if (lastStoredDraft.current === localStorage.getItem(slot.current)) {
         // A different tab may have begun another draft while this save waited.
-        localStorage.removeItem(draftKey);
+        localStorage.removeItem(slot.current);
         lastStoredDraft.current = null;
       }
       setDraftWriteFailed(false);
@@ -769,8 +774,9 @@ function ComposerForm({
       setFormError('先写下一件事，或留下一句感想。记录不必完整，只要有此刻。');
       return;
     }
-    // A browser without Web Locks may have handed this draft to another page.
-    if (!navigator.locks && lastStoredDraft.current && !draftWriteFailed && !localStorage.getItem(draftKey)) {
+    const version = !navigator.locks && lastStoredDraft.current && !draftWriteFailed
+      ? slot.current : undefined;
+    if (version && localStorage.getItem(version) !== lastStoredDraft.current) {
       setFormError('这份草稿已在其他页面继续，请核对后再修改或保存。');
       return;
     }
@@ -778,7 +784,7 @@ function ComposerForm({
     setFormError(null);
     const submittedVersion = draftVersion.current;
     try {
-      const entry = await api.addEntry(draft);
+      const entry = await api.addEntry(draft, version);
       // A preference write failure must not turn a committed entry into a retry.
       if (draft.location) {
         try {
@@ -798,8 +804,8 @@ function ComposerForm({
       }
       // The form may have unmounted while this save was waiting for the write lock.
       try {
-        if (lastStoredDraft.current && localStorage.getItem(draftKey) === lastStoredDraft.current) {
-          localStorage.removeItem(draftKey);
+        if (lastStoredDraft.current && localStorage.getItem(slot.current) === lastStoredDraft.current) {
+          localStorage.removeItem(slot.current);
           lastStoredDraft.current = null;
         }
       } catch {

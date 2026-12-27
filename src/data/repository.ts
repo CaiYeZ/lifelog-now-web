@@ -43,6 +43,17 @@ export class LifeLogRepository {
     return this.db.get('entries', id);
   }
 
+  async insertEntry(entry: Entry): Promise<void> {
+    try {
+      await this.db.add('entries', entry);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'ConstraintError') {
+        throw new Error('这份草稿已经保存，请核对今日记录。');
+      }
+      throw error;
+    }
+  }
+
   async put(entry: Entry): Promise<void> {
     await this.db.put('entries', entry);
   }

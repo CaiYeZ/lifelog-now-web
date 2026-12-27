@@ -2562,6 +2562,50 @@ try {
   await drafts.close();
   pass('落笔草稿按页恢复，全部关闭后可逐份继续，保存和清空互不影响，兼容旧版');
 
+  const noLocks = await browser.newContext();
+  await noLocks.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+  const openDraftTab = async () => {
+    const tab = await noLocks.newPage();
+    await tab.goto(BASE);
+    await tab.locator('#items-input').waitFor();
+    return tab;
+  };
+  const originalDraft = await openDraftTab();
+  await originalDraft.locator('#items-input').fill('复制前的草稿');
+  const draftKeys = tab => tab.evaluate(() =>
+    Object.keys(localStorage).filter(key => key.startsWith('lifelog.composerDraft.v1')));
+  const originalKeys = await draftKeys(originalDraft);
+  const [duplicate] = await Promise.all([
+    noLocks.waitForEvent('page'),
+    originalDraft.evaluate(() => { window.open(location.href, '_blank'); })
+  ]);
+  assert.equal(await duplicate.locator('#items-input').inputValue(), '复制前的草稿');
+  assert.deepEqual(await draftKeys(duplicate), originalKeys, '仅恢复不能搬走原页草稿');
+  await originalDraft.locator('#items-input').fill('原页新内容');
+  await duplicate.locator('#items-input').fill('复制页新内容');
+  await Promise.all([originalDraft.reload(), duplicate.reload()]);
+  assert.equal(await originalDraft.locator('#items-input').inputValue(), '原页新内容');
+  assert.equal(await duplicate.locator('#items-input').inputValue(), '复制页新内容');
+  await duplicate.locator('#items-input').fill('');
+  await duplicate.close();
+  await originalDraft.close();
+
+  const contenders = await Promise.all([openDraftTab(), openDraftTab()]);
+  await Promise.all(contenders.map(tab => tab.getByRole('button', { name: '继续其他草稿' }).click()));
+  for (const tab of contenders) assert.equal(await tab.locator('#items-input').inputValue(), '原页新内容');
+  await Promise.all(contenders.map(tab => tab.locator('.composer-card button[type="submit"]').click()));
+  await Promise.all(contenders.map(tab => tab.waitForFunction(() =>
+    document.querySelector('#items-input')?.value === '' || document.querySelector('#composer-form-error'))));
+  assert.deepEqual((await Promise.all(contenders.map(tab => tab.locator('#items-input').inputValue()))).sort(),
+    ['', '原页新内容']);
+  const savedDraft = await openDraftTab();
+  await savedDraft.goto(BASE + '#/today');
+  await savedDraft.locator('.timeline-item').first().waitFor();
+  assert.equal(await savedDraft.locator('.timeline-item').count(), 1);
+  assert.deepEqual(await draftKeys(savedDraft), []);
+  await noLocks.close();
+  pass('无 Web Locks 时复制页独立续写，两页争用同一草稿只保存一次');
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newId } from '../domain/entries';
 
 const legacy = 'lifelog.composerDraft.v1';
@@ -21,6 +21,7 @@ function claim(key: string): Promise<(() => void) | null> {
 }
 
 export function useComposerSlot() {
+  const current = useRef('');
   const [key, setKey] = useState('');
   const [other, setOther] = useState(false);
   const [skip, setSkip] = useState('');
@@ -49,20 +50,14 @@ export function useComposerSlot() {
         if (!unlock) continue;
         if (disposed) return unlock();
         release = unlock;
-        let selected = candidate;
-        if (!navigator.locks && localStorage.getItem(candidate)) {
-          // A duplicated tab can inherit sessionStorage. Give its writes a fresh key.
-          selected = prefix + newId();
-          localStorage.setItem(selected, localStorage.getItem(candidate)!);
-          localStorage.removeItem(candidate);
-        }
-        try { sessionStorage.setItem(sessionKey, selected); } catch { /* still recoverable locally */ }
-        setKey(selected);
+        current.current = candidate;
+        try { sessionStorage.setItem(sessionKey, candidate); } catch { /* optional hint */ }
+        setKey(candidate);
         return;
       }
     };
     void open().catch(() => {
-      if (!disposed) setKey(prefix + newId());
+      if (!disposed) setKey(current.current = prefix + newId());
     });
     return () => { disposed = true; release?.(); };
   }, [skip]);
@@ -71,7 +66,7 @@ export function useComposerSlot() {
     if (!key) return;
     let disposed = false;
     const check = async () => {
-      const keys = storedKeys().filter(item => item !== key);
+      const keys = storedKeys().filter(item => item !== current.current);
       const held = keys.length && navigator.locks?.query ? (await navigator.locks.query()).held : [];
       if (!disposed) setOther(keys.some(item => !held?.some(lock => lock.name === item)));
     };
@@ -89,5 +84,17 @@ export function useComposerSlot() {
     };
   }, [key]);
 
-  return { key, resume: other ? () => { setKey(''); setSkip(key); } : undefined };
+  return { key, current, resume: other ? () => { setKey(''); setSkip(current.current); } : undefined };
+}
+
+// Without locks, an opener and a duplicate can share the same initial snapshot.
+// Publish the new version before retiring only the version we actually read.
+export function storeComposerVersion(current: { current: string }, value: string) {
+  const previous = current.current;
+  const next = navigator.locks ? previous : prefix + newId();
+  localStorage.setItem(next, value);
+  if (next === previous) return;
+  current.current = next;
+  try { sessionStorage.setItem(sessionKey, next); } catch { /* optional hint */ }
+  localStorage.removeItem(previous);
 }

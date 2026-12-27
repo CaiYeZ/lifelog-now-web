@@ -281,3 +281,21 @@ describe('IndexedDB repository', () => {
     expect(await repo.all()).toEqual([]);
   });
 });
+
+it('only inserts a shared draft once and never replaces its saved revision', async () => {
+  const name = 'composer-' + crypto.randomUUID();
+  const first = await LifeLogRepository.open(name);
+  const second = await LifeLogRepository.open(name);
+  opened.push(first);
+  try {
+    const entry = make('共同草稿');
+    const results = await Promise.allSettled([first.insertEntry(entry), second.insertEntry(entry)]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const updated = { ...entry, rev: 2, items: ['保存后修改'] };
+    await first.put(updated);
+    await expect(second.insertEntry(entry)).rejects.toThrow('已经保存');
+    expect(await first.all()).toEqual([updated]);
+  } finally {
+    second.close();
+  }
+});

@@ -291,7 +291,7 @@ export function useLifeLog() {
 
   const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
     const publish = await prepareRow(repo);
-    await repo.put(entry);
+    await repo.insertEntry(entry);
     return publish(entry);
   }, [prepareRow]);
 
@@ -499,7 +499,7 @@ export function useLifeLog() {
     }), [applySettings, settings, updateSettings, withWriteLock]);
 
   const addEntry = useCallback(
-    async (input: LogDraft): Promise<Entry> => {
+    async (input: LogDraft, draftVersion?: string): Promise<Entry> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       const draft: LogDraft = {
@@ -518,6 +518,10 @@ export function useLifeLog() {
         },
         deviceIdRef.current
       );
+      // Concurrent submissions of the same immutable draft must share an insert key.
+      if (draftVersion) entry.id = draftVersion === 'lifelog.composerDraft.v1'
+        ? `legacy-draft-${deviceIdRef.current}`
+        : draftVersion;
       return withWriteLock(async () => {
         const notice = await saveRow(repo, entry);
         markLocalChange();
