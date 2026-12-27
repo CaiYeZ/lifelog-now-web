@@ -441,7 +441,7 @@ try {
   await page.locator('#items-input').fill('');
   await page.locator('#note-input').fill('');
   await page.waitForTimeout(100);
-  assert.equal(await page.evaluate(() => localStorage.getItem('lifelog.composerDraft.v1')), null);
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('lifelog.composerDraft.v1'))), []);
 
   await page.locator('.mode-tab-now').click();
   await page.locator('#items-input').fill('制作 mod');
@@ -2517,6 +2517,51 @@ try {
   await activityContext.close();
   pass('清除活动标记中断后重开不再重复结束，同名新活动在无 Web Locks 的两页同时结束只记一次');
 
+  const drafts = await browser.newContext();
+  const openComposer = async () => {
+    const tab = await drafts.newPage();
+    await tab.goto(BASE);
+    await tab.locator('#items-input').waitFor();
+    return tab;
+  };
+  const draftA = await openComposer();
+  const draftB = await openComposer();
+  await draftA.locator('#items-input').fill('甲页未保存');
+  await draftB.locator('#items-input').fill('乙页未保存');
+  await draftA.reload();
+  await draftB.reload();
+  assert.equal(await draftA.locator('#items-input').inputValue(), '甲页未保存');
+  assert.equal(await draftB.locator('#items-input').inputValue(), '乙页未保存');
+  const third = await openComposer();
+  assert.equal(await third.locator('#items-input').inputValue(), '');
+  await third.close();
+  await draftA.close();
+  await draftB.close();
+  const recovered = await openComposer();
+  const firstText = await recovered.locator('#items-input').inputValue();
+  assert.ok(['甲页未保存', '乙页未保存'].includes(firstText));
+  await recovered.locator('.composer-card button[type="submit"]').click();
+  await recovered.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+  await recovered.getByRole('button', { name: '继续其他草稿' }).click();
+  const otherText = firstText === '甲页未保存' ? '乙页未保存' : '甲页未保存';
+  await recovered.waitForFunction(value => document.querySelector('#items-input')?.value === value, otherText);
+  await recovered.locator('#items-input').fill('');
+  await recovered.reload();
+  assert.equal(await recovered.locator('#items-input').inputValue(), '');
+  await recovered.goto(BASE + '#/today');
+  await recovered.locator('.timeline-item').first().waitFor();
+  assert.equal(await recovered.locator('.timeline-item').count(), 1);
+  await recovered.evaluate(() => localStorage.setItem('lifelog.composerDraft.v1',
+    JSON.stringify({ mode: 'cutoff', itemsText: '旧版落笔' })));
+  await recovered.close();
+  const legacyDraft = await openComposer();
+  assert.equal(await legacyDraft.locator('#items-input').inputValue(), '旧版落笔');
+  await legacyDraft.locator('#items-input').fill('');
+  await legacyDraft.reload();
+  assert.equal(await legacyDraft.locator('#items-input').inputValue(), '');
+  await drafts.close();
+  pass('落笔草稿按页恢复，全部关闭后可逐份继续，保存和清空互不影响，兼容旧版');
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
@@ -2917,7 +2962,7 @@ try {
   await writer.evaluate(() => {
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key === 'lifelog.composerDraft.v1') throw new DOMException('quota', 'QuotaExceededError');
+      if (key.startsWith('lifelog.composerDraft.v1')) throw new DOMException('quota', 'QuotaExceededError');
       original.call(this, key, value);
     };
     window.restoreStorage = () => { Storage.prototype.setItem = original; };

@@ -55,7 +55,8 @@ export async function testShellUpdate(browser, root, results) {
     await page.locator('.composer-card button[type="submit"]').click();
     await page.waitForFunction(() => document.querySelector('#items-input')?.value === '');
     await page.locator('#items-input').fill('升级前的草稿');
-    await page.waitForFunction(() => localStorage.getItem('lifelog.composerDraft.v1')?.includes('升级前的草稿'));
+    await page.waitForFunction(() => Object.keys(localStorage).some(key =>
+      key.startsWith('lifelog.composerDraft.v1:') && localStorage.getItem(key)?.includes('升级前的草稿')));
 
     const checkPage = async expected => {
       await page.locator('#items-input').waitFor();

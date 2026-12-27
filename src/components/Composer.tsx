@@ -64,13 +64,14 @@ import {
   type BackgroundKind,
   type LogMode
 } from '../domain/types';
+import { useComposerSlot } from '../hooks/useComposerSlot';
 import { useClock } from '../hooks/useClock';
 import type { DraftPreviewData } from './DraftPreview';
 import type { LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
 
 const LAST_LOCATION_KEY = 'lifelog.lastLocation.v1';
-const COMPOSER_DRAFT_KEY = 'lifelog.composerDraft.v1';
+
 const CUSTOM_PLATFORMS_KEY = 'lifelog.shoppingPlatforms.v1';
 const LAST_PLATFORM_KEY = 'lifelog.lastShoppingPlatform.v1';
 
@@ -107,9 +108,9 @@ interface StoredComposerDraft {
   backgroundKind: BackgroundKind;
 }
 
-function readComposerDraft(): StoredComposerDraft | null {
+function readComposerDraft(draftKey: string): StoredComposerDraft | null {
   try {
-    const raw = localStorage.getItem(COMPOSER_DRAFT_KEY);
+    const raw = localStorage.getItem(draftKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredComposerDraft>;
     if (parsed.mode !== 'cutoff' && parsed.mode !== 'now' && parsed.mode !== 'start') return null;
@@ -129,19 +130,23 @@ function readComposerDraft(): StoredComposerDraft | null {
   }
 }
 
-export function Composer({
-  api,
-  onSaved,
-  showToast,
-  onDraftPreviewChange
-}: {
+interface ComposerProps {
   api: LifeLogApi;
   onSaved: (dayKey: string) => void;
   showToast: (message: string, tone?: ToastTone) => void;
   onDraftPreviewChange?: (preview: DraftPreviewData) => void;
-}) {
+}
+
+export function Composer(props: ComposerProps) {
+  const { key, resume } = useComposerSlot();
+  return key ? <ComposerForm key={key} {...props} draftKey={key} resume={resume} /> : null;
+}
+
+function ComposerForm({
+  api, onSaved, showToast, onDraftPreviewChange, draftKey, resume
+}: ComposerProps & { draftKey: string; resume?: () => void }) {
   const now = useClock();
-  const [restoredDraft] = useState(() => readComposerDraft());
+  const [restoredDraft] = useState(() => readComposerDraft(draftKey));
   const [mode, setMode] = useState<LogMode>(restoredDraft?.mode ?? 'cutoff');
   const [itemsText, setItemsText] = useState(restoredDraft?.itemsText ?? '');
   const [background, setBackground] = useState(restoredDraft?.background ?? '');
@@ -363,11 +368,11 @@ export function Composer({
     try {
       if (hasDraft) {
         const serialized = JSON.stringify({ mode, itemsText, background, backgroundKind, attachCurrent, note, location });
-        localStorage.setItem(COMPOSER_DRAFT_KEY, serialized);
+        localStorage.setItem(draftKey, serialized);
         lastStoredDraft.current = serialized;
-      } else if (lastStoredDraft.current === localStorage.getItem(COMPOSER_DRAFT_KEY)) {
+      } else if (lastStoredDraft.current === localStorage.getItem(draftKey)) {
         // A different tab may have begun another draft while this save waited.
-        localStorage.removeItem(COMPOSER_DRAFT_KEY);
+        localStorage.removeItem(draftKey);
         lastStoredDraft.current = null;
       }
       setDraftWriteFailed(false);
@@ -764,6 +769,11 @@ export function Composer({
       setFormError('先写下一件事，或留下一句感想。记录不必完整，只要有此刻。');
       return;
     }
+    // A browser without Web Locks may have handed this draft to another page.
+    if (!navigator.locks && lastStoredDraft.current && !draftWriteFailed && !localStorage.getItem(draftKey)) {
+      setFormError('这份草稿已在其他页面继续，请核对后再修改或保存。');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     const submittedVersion = draftVersion.current;
@@ -785,6 +795,15 @@ export function Composer({
       if (draftVersion.current !== submittedVersion) {
         onSaved(entry.dayKey);
         return;
+      }
+      // The form may have unmounted while this save was waiting for the write lock.
+      try {
+        if (lastStoredDraft.current && localStorage.getItem(draftKey) === lastStoredDraft.current) {
+          localStorage.removeItem(draftKey);
+          lastStoredDraft.current = null;
+        }
+      } catch {
+        setDraftWriteFailed(true);
       }
       setItemsText('');
       setNote('');
@@ -1513,6 +1532,9 @@ export function Composer({
           </div>
           {renderLinkHelper('note')}
 
+          {resume && !saving && !draftWriteFailed && (
+            <button type="button" className="soft-button small" onClick={resume}>继续其他草稿</button>
+          )}
           {draftWriteFailed && (
             <p className="form-error" role="alert">草稿自动保存失败，请先复制内容再刷新或离开页面。</p>
           )}
