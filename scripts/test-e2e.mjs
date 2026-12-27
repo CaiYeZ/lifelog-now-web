@@ -2514,6 +2514,35 @@ try {
   await activityContext.close();
   pass('清除活动标记中断后重开不再重复结束，同名新活动在无 Web Locks 的两页同时结束只记一次');
 
+  const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
+  watch(rollover, 'rollover');
+  await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
+  await rollover.addInitScript(() => {
+    localStorage.setItem('lifelog.settings.v1', JSON.stringify({ dayBoundaryHour: 6 }));
+  });
+  await rollover.goto(BASE + '#/today');
+  const expectDay = day => rollover.locator('.day-panel[aria-label="' + day + ' 的记录"]').waitFor({ timeout: 5000 });
+  await expectDay('2026-12-23');
+  await rollover.clock.fastForward(30000);
+  await expectDay('2026-12-24');
+  await rollover.getByLabel('前一天', { exact: true }).click();
+  await expectDay('2026-12-23');
+  const resumeDay = async time => {
+    await rollover.clock.setSystemTime(new Date(time));
+    await rollover.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  };
+  await resumeDay('2026-12-25T08:00:00+08:00');
+  await expectDay('2026-12-23');
+  await rollover.getByLabel('回到今天', { exact: true }).click();
+  await expectDay('2026-12-25');
+  await rollover.reload();
+  await expectDay('2026-12-25');
+  await resumeDay('2026-12-27T09:00:00+08:00');
+  await expectDay('2026-12-27');
+  assert.match(rollover.url(), /#\/today\/2026-12-27$/);
+  await rollover.close();
+  pass('自定义日界自动换日，历史日期保持选中，回到今天后刷新与休眠恢复继续跟随');
+
   const importContext = await browser.newContext();
   const previewFolder = async texts => {
     const tab = await importContext.newPage();

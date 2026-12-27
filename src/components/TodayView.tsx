@@ -15,7 +15,7 @@ export function TodayView({
   api: LifeLogApi;
   dayKey: string;
   todayKey: string;
-  onDayChange: (dayKey: string) => void;
+  onDayChange: (dayKey: string | null) => void;
   showToast: (message: string, tone?: ToastTone) => void;
   onOpenReview: () => void;
   focusEntryId?: string;

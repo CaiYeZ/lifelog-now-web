@@ -153,7 +153,7 @@ export function DayPanel({
   api: LifeLogApi;
   dayKey: string;
   todayKey: string;
-  onDayChange: (key: string) => void;
+  onDayChange: (key: string | null) => void;
   onOpenReview: () => void;
   showToast: (message: string, tone?: ToastTone) => void;
   focusEntryId?: string;
@@ -279,6 +279,7 @@ export function DayPanel({
         return next;
       });
     }
+    onDayChange(dayKey); // Keep an active edit on its original day across rollover.
     setEdit(saved ?? startEdit(entry));
     setEditStorageError(false);
     setEditError(null);
@@ -452,7 +453,7 @@ export function DayPanel({
               <button
                 type="button"
                 className="today-jump-button"
-                onClick={() => onDayChange(todayKey)}
+                onClick={() => onDayChange(null)}
                 aria-label="回到今天"
                 title="回到今天"
               >
@@ -486,7 +487,7 @@ export function DayPanel({
           </div>
           <div className="day-nav-actions">
             {dayKey !== todayKey && (
-              <button type="button" className="soft-button small" onClick={() => onDayChange(todayKey)}>
+              <button type="button" className="soft-button small" onClick={() => onDayChange(null)}>
                 回去今天
               </button>
             )}

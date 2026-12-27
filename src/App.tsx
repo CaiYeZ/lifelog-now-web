@@ -52,6 +52,8 @@ function readRoute(): { view: AppView; dayKey: string | null; query: string } {
       dayKey = null;
     }
   }
+  // Generated dated URLs follow today. Explicit links and review results stay pinned.
+  if (dayKey && window.history.state?.followingDay === dayKey) dayKey = null;
   return { view, dayKey, query: new URLSearchParams(search).get('q') ?? '' };
 }
 
@@ -60,9 +62,30 @@ export default function App() {
   const [initialRoute] = useState(readRoute);
   const [view, setView] = useState<AppView>(initialRoute.view);
   const [reviewQuery, setReviewQuery] = useState(initialRoute.query);
-  const [selectedDay, setSelectedDay] = useState(() =>
-    initialRoute.dayKey ?? currentDayKey(new Date(), api.settings.dayBoundaryHour)
-  );
+  const boundary = api.settings.dayBoundaryHour;
+  const [todayKey, setTodayKey] = useState(() => currentDayKey(new Date(), boundary));
+  const [pinnedDay, setPinnedDay] = useState(initialRoute.dayKey);
+  const selectedDay = pinnedDay ?? todayKey;
+
+  useEffect(() => {
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setTodayKey(currentDayKey(now, boundary));
+      timer = window.setTimeout(refresh, 60000 - now.getTime() % 60000);
+    };
+    refresh();
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pageshow', refresh);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [boundary]);
   const [dayHighlight, setDayHighlight] = useState<DayHighlight | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [installer, setInstaller] = useState<BeforeInstallPromptEvent | null>(null);
@@ -123,7 +146,7 @@ export default function App() {
     const syncFromUrl = () => {
       const route = readRoute();
       setView(route.view);
-      if (route.dayKey) setSelectedDay(route.dayKey);
+      if (route.view === 'today' || route.view === 'capture') setPinnedDay(route.dayKey);
       if (route.view === 'review') setReviewQuery(route.query);
     };
     window.addEventListener('popstate', syncFromUrl);
@@ -136,32 +159,38 @@ export default function App() {
 
   const writeRoute = (
     nextView: AppView,
-    dayKey: string,
+    dayKey: string | null,
     replace = false,
     query = nextView === 'review' ? reviewQuery : ''
   ) => {
-    const hash = nextView === 'capture' || nextView === 'today'
-      ? `#/${nextView}/${dayKey}`
+    const dated = nextView === 'capture' || nextView === 'today';
+    const date = dayKey ?? todayKey;
+    const state = dated && !dayKey ? { followingDay: date } : null;
+    const hash = dated
+      ? `#/${nextView}/${date}`
       : nextView === 'review' && query.trim()
         ? `#/review?q=${encodeURIComponent(query)}`
         : `#/${nextView}`;
-    if (window.location.hash === hash) return;
-    window.history[replace ? 'replaceState' : 'pushState'](null, '', hash);
+    window.history[replace || window.location.hash === hash ? 'replaceState' : 'pushState'](state, '', hash);
   };
 
-  const navigate = (next: AppView) => {
-    let day = selectedDay;
-    if (next === 'today' && view === 'today') {
-      day = currentDayKey(new Date(), api.settings.dayBoundaryHour);
-      setSelectedDay(day);
+  useEffect(() => {
+    if (window.history.state?.followingDay && window.history.state.followingDay !== todayKey) {
+      const route = readRoute();
+      if (!route.dayKey) writeRoute(route.view, null, true);
     }
+  }, [todayKey, view, pinnedDay]);
+
+  const navigate = (next: AppView) => {
+    const day = next === 'today' && view === 'today' ? null : pinnedDay;
+    setPinnedDay(day);
     setView(next);
     setDayHighlight(null);
     writeRoute(next, day);
   };
 
-  const changeDay = (dayKey: string, replace = true) => {
-    setSelectedDay(dayKey);
+  const changeDay = (dayKey: string | null, replace = true) => {
+    setPinnedDay(dayKey);
     setDayHighlight(null);
     if (view === 'capture' || view === 'today') writeRoute(view, dayKey, replace);
   };
@@ -172,14 +201,14 @@ export default function App() {
   };
 
   const openDay = (dayKey: string, target: Omit<DayHighlight, 'dayKey'> = {}) => {
-    setSelectedDay(dayKey);
+    setPinnedDay(dayKey);
     setView('today');
     setDayHighlight(target.entryId || target.query ? { dayKey, ...target } : null);
     writeRoute('today', dayKey);
   };
 
   useEffect(() => {
-    if (!window.location.hash) writeRoute(initialRoute.view, selectedDay, true);
+    if (!window.location.hash) writeRoute(initialRoute.view, pinnedDay, true);
     // Only fill the initial URL; later route changes go through the handlers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -229,7 +258,6 @@ export default function App() {
     );
   }
 
-  const todayKey = currentDayKey(new Date(), api.settings.dayBoundaryHour);
   const hasDriveConfig = Boolean(api.settings.googleClientId.trim());
   const syncButtonTitle = !api.online
     ? '离线 · 仍可记录'
@@ -372,8 +400,7 @@ export default function App() {
           <CaptureView
             api={api}
             onSaved={(dayKey) => {
-              setSelectedDay(dayKey);
-              writeRoute('capture', dayKey, true);
+              changeDay(dayKey === currentDayKey(new Date(), boundary) ? null : dayKey);
             }}
             showToast={showToast}
           />
@@ -383,7 +410,7 @@ export default function App() {
             api={api}
             dayKey={selectedDay}
             todayKey={todayKey}
-            onDayChange={(dayKey) => changeDay(dayKey)}
+            onDayChange={changeDay}
             showToast={showToast}
             onOpenReview={() => navigate('review')}
             focusEntryId={dayHighlight?.dayKey === selectedDay ? dayHighlight.entryId : undefined}
