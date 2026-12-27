@@ -2590,6 +2590,80 @@ try {
   await editContext.close();
   pass('另一页修改或删除后保留编辑草稿，不覆盖新版本或复活已删除记录');
 
+  const lockContext = await browser.newContext();
+  await lockContext.route('https://**/*', route => route.abort());
+  let remoteBody = JSON.stringify({ app: 'lifelog-now-sync', schema: 1, deviceId: 'lock-test',
+    generatedAt: 1, entries: [], legacyDocuments: [] });
+  const uploads = [];
+  await lockContext.exposeFunction('readSnapshot', () => remoteBody);
+  await lockContext.exposeFunction('writeSnapshot', body => {
+    uploads.push(body);
+    remoteBody = body;
+  });
+  await lockContext.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+    localStorage.setItem('lifelog.deviceId.v1', 'lock-test');
+    if (!localStorage.getItem('lifelog.settings.v1')) {
+      localStorage.setItem('lifelog.settings.v1', JSON.stringify({ googleClientId: 'mock', syncEveryRecords: 100 }));
+    }
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      const path = String(url);
+      if (!path.startsWith('https://www.googleapis.com/')) return originalFetch(url, init);
+      if (path.includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+      if (path.includes('alt=media')) return new Response(await window.readSnapshot());
+      if (path.includes('/upload/')) {
+        if (window.pauseUpload) await new Promise(resolve => { window.resumeUpload = resolve; });
+        if (window.failUpload) throw new TypeError('offline');
+        await window.writeSnapshot(init.body);
+        return Response.json({ id: 'own' });
+      }
+      return Response.json({ files: [{ id: 'own', name: 'lifelog-device-lock-test.json' }] });
+    };
+  });
+  const firstSync = await lockContext.newPage();
+  const secondSync = await lockContext.newPage();
+  watch(firstSync, 'first-sync');
+  watch(secondSync, 'second-sync');
+  const addBeforeSync = async (tab, text) => {
+    await tab.goto(BASE);
+    await tab.locator('#items-input').fill(text);
+    await tab.locator('.composer-card button[type="submit"]').click();
+    await tab.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+    // Connect only after saving. Otherwise a slow page can auto-pull an empty snapshot.
+    await tab.evaluate(() => sessionStorage.setItem('lifelog.driveToken.v1', JSON.stringify({
+      clientId: 'mock', accessToken: 'mock', expiresAt: Date.now() + 3600000
+    })));
+    await tab.goto(BASE + '#/settings');
+    await tab.reload();
+  };
+  const startSync = tab => tab.locator('.settings-view button').filter({ hasText: '立即同步' }).click();
+  await addBeforeSync(firstSync, '第一条');
+  await firstSync.evaluate(() => { window.pauseUpload = true; });
+  await startSync(firstSync);
+  await firstSync.waitForFunction(() => Boolean(window.resumeUpload));
+  await addBeforeSync(secondSync, '第二条');
+  await startSync(secondSync);
+  await toast(secondSync, '其他页面正在同步');
+  assert.equal(uploads.length, 0);
+  const pending = () => secondSync.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1'));
+  assert.equal(await pending(), '2');
+  await firstSync.evaluate(() => window.resumeUpload());
+  await toast(firstSync, '同步完成');
+  assert.equal(await pending(), '1');
+  assert.equal(JSON.parse(remoteBody).entries.length, 1);
+  await secondSync.evaluate(() => { window.failUpload = true; });
+  await startSync(secondSync);
+  await toast(secondSync, '上传本机快照失败');
+  assert.equal(await pending(), '1');
+  await secondSync.evaluate(() => { window.failUpload = false; });
+  await startSync(secondSync);
+  await toast(secondSync, '同步完成');
+  assert.deepEqual(uploads.map(body => JSON.parse(body).entries.length), [1, 2]);
+  assert.equal(await pending(), null);
+  pass('无 Web Locks 时两页同步互斥，上传中新增记录保留，网络失败后可重试');
+  await lockContext.close();
+
   const syncContext = await browser.newContext();
   await syncContext.route('https://**/*', route => route.abort());
   const writer = await syncContext.newPage();

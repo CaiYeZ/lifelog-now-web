@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { withDriveSyncLock, type SyncLease } from './driveSyncLock';
 import { LifeLogRepository } from '../data/repository';
 import { parseBackupFile } from '../domain/backup';
 import { createEntry, draftIsEmpty } from '../domain/entries';
@@ -699,10 +700,11 @@ export function useLifeLog() {
     [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
-  const runSync = useCallback(async (target: LocalSettings): Promise<SyncResult> => {
+  const runSync = useCallback(async (target: LocalSettings, lease?: SyncLease): Promise<SyncResult> => {
     if (syncingRef.current) throw new Error('正在同步，请稍候。');
     if (!navigator.onLine) throw new Error('现在离线。记录仍保存在本机，联网后再同步。');
     const ensureCurrent = () => {
+      lease?.check();
       const current = readSettings();
       if (!sameTarget(target, current)) {
         applySettings(current);
@@ -733,7 +735,7 @@ export function useLifeLog() {
       failedAutoSyncRef.current = null;
       const remote = new GoogleDriveRemote(token, target.driveFolderName.trim() || 'Lifelog 同步', (url, init) => {
         ensureCurrent();
-        return fetch(url, init);
+        return fetch(url, lease ? { ...init, signal: lease.signal } : init);
       });
       let result: SyncResult;
       try {
@@ -800,11 +802,7 @@ export function useLifeLog() {
 
   const syncWithDrive = useCallback(async (): Promise<SyncResult> => {
     const target = settingsRef.current;
-    if (!navigator.locks) return runSync(target);
-    return navigator.locks.request('lifelog-drive-sync', { ifAvailable: true }, async lock => {
-      if (!lock) throw new Error('其他页面正在同步，请稍候。');
-      return runSync(target);
-    });
+    return withDriveSyncLock(lease => runSync(target, lease));
   }, [runSync]);
 
   useEffect(() => {
