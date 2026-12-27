@@ -157,11 +157,11 @@ export default function App() {
     };
   }, []);
 
-  const writeRoute = (
+  const writeRoute = useCallback((
     nextView: AppView,
     dayKey: string | null,
     replace = false,
-    query = nextView === 'review' ? reviewQuery : ''
+    query = ''
   ) => {
     const dated = nextView === 'capture' || nextView === 'today';
     const date = dayKey ?? todayKey;
@@ -172,21 +172,21 @@ export default function App() {
         ? `#/review?q=${encodeURIComponent(query)}`
         : `#/${nextView}`;
     window.history[replace || window.location.hash === hash ? 'replaceState' : 'pushState'](state, '', hash);
-  };
+  }, [todayKey]);
 
   useEffect(() => {
     if (window.history.state?.followingDay && window.history.state.followingDay !== todayKey) {
       const route = readRoute();
       if (!route.dayKey) writeRoute(route.view, null, true);
     }
-  }, [todayKey, view, pinnedDay]);
+  }, [todayKey, view, pinnedDay, writeRoute]);
 
   const navigate = (next: AppView) => {
     const day = next === 'today' && view === 'today' ? null : pinnedDay;
     setPinnedDay(day);
     setView(next);
     setDayHighlight(null);
-    writeRoute(next, day);
+    writeRoute(next, day, false, reviewQuery);
   };
 
   const changeDay = (dayKey: string | null, replace = true) => {
@@ -200,12 +200,12 @@ export default function App() {
     if (view === 'review') writeRoute('review', selectedDay, true, value);
   };
 
-  const openDay = (dayKey: string, target: Omit<DayHighlight, 'dayKey'> = {}) => {
+  const openDay = useCallback((dayKey: string, target: Omit<DayHighlight, 'dayKey'> = {}) => {
     setPinnedDay(dayKey);
     setView('today');
     setDayHighlight(target.entryId || target.query ? { dayKey, ...target } : null);
     writeRoute('today', dayKey);
-  };
+  }, [writeRoute]);
 
   useEffect(() => {
     if (!window.location.hash) writeRoute(initialRoute.view, pinnedDay, true);

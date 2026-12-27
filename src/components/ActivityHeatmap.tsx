@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Footprints } from 'lucide-react';
 import {
   activityIntensity,
@@ -9,7 +9,7 @@ import { formatDayTitle } from '../domain/time';
 
 const WEEKDAY_LABELS = ['一', '', '三', '', '五', '', '日'];
 
-export function ActivityHeatmap({
+export const ActivityHeatmap = memo(function ActivityHeatmap({
   activity,
   earliestDay,
   todayKey,
@@ -141,4 +141,4 @@ export function ActivityHeatmap({
       </div>
     </section>
   );
-}
+});
