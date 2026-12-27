@@ -1,5 +1,5 @@
 import type { Entry } from '../domain/types';
-import { generateMarkdownFiles } from '../domain/markdown';
+import { generateMarkdownFiles, type MarkdownFile } from '../domain/markdown';
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -52,6 +52,8 @@ type DirectoryPicker = (options?: { mode?: 'read' | 'readwrite' }) => Promise<Di
 
 export interface MarkdownDirectoryPlan {
   directory: DirectoryHandle;
+  files: MarkdownFile[];
+  originalConflicts: Map<string, string>;
   total: number;
   missing: string[];
   identical: string[];
@@ -79,6 +81,8 @@ export async function planMarkdownExport(
   const files = generateMarkdownFiles(entries);
   const plan: MarkdownDirectoryPlan = {
     directory,
+    files,
+    originalConflicts: new Map(),
     total: files.length,
     missing: [],
     identical: [],
@@ -89,7 +93,10 @@ export async function planMarkdownExport(
       const handle = await directory.getFileHandle(file.filename, { create: false });
       const existing = await (await handle.getFile()).text();
       if (existing === file.content) plan.identical.push(file.filename);
-      else plan.conflicting.push(file.filename);
+      else {
+        plan.conflicting.push(file.filename);
+        plan.originalConflicts.set(file.filename, existing);
+      }
     } catch (error) {
       if (isNotFound(error)) plan.missing.push(file.filename);
       else throw error;
@@ -110,27 +117,29 @@ export interface MarkdownDirectoryWriteResult {
  */
 export async function writeMarkdownExport(
   plan: MarkdownDirectoryPlan,
-  entries: Entry[],
   options: { overwriteConflicts?: boolean } = {}
 ): Promise<MarkdownDirectoryWriteResult> {
-  const files = generateMarkdownFiles(entries);
+  const missing = new Set(plan.missing);
   const result: MarkdownDirectoryWriteResult = { written: 0, unchanged: 0, skipped: 0 };
-  for (const file of files) {
+  for (const file of plan.files) {
     let handle: DirectoryFileHandle | null = null;
-    let exists = false;
-    let identical = false;
+    let existing: string | undefined;
     try {
       handle = await plan.directory.getFileHandle(file.filename, { create: false });
-      exists = true;
-      identical = (await (await handle.getFile()).text()) === file.content;
+      existing = await (await handle.getFile()).text();
     } catch (error) {
       if (!isNotFound(error)) throw error;
+      handle = null;
     }
-    if (identical) {
+    if (existing === file.content) {
       result.unchanged += 1;
       continue;
     }
-    if (exists && !options.overwriteConflicts) {
+    // Consent covers only the exact conflict shown during review.
+    const allowed = existing === undefined
+      ? missing.has(file.filename)
+      : options.overwriteConflicts && plan.originalConflicts.get(file.filename) === existing;
+    if (!allowed) {
       result.skipped += 1;
       continue;
     }

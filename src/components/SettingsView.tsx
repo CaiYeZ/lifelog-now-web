@@ -24,7 +24,7 @@ import {
   planLegacyImport,
   type ImportedLegacyFile
 } from '../domain/legacy';
-import { generateMarkdownFiles, renderDailyMarkdown } from '../domain/markdown';
+import { renderDailyMarkdown } from '../domain/markdown';
 import { readPortablePreferences } from '../domain/preferences';
 import { SYNC_EVERY_MAX, SYNC_EVERY_MIN } from '../domain/syncCadence';
 import { currentDayKey, formatDateTime } from '../domain/time';
@@ -198,7 +198,7 @@ export function SettingsView({
   };
 
   const exportZip = async () => {
-    if (!generateMarkdownFiles(api.entries).length) {
+    if (!api.entries.some(entry => entry.deletedAt === null)) {
       showToast('还没有可导出的日志。', 'info');
       return;
     }
@@ -215,7 +215,7 @@ export function SettingsView({
   };
 
   const chooseFolderForExport = async () => {
-    if (!generateMarkdownFiles(api.entries).length) {
+    if (!api.entries.some(entry => entry.deletedAt === null)) {
       showToast('还没有可导出的日志。', 'info');
       return;
     }
@@ -232,8 +232,8 @@ export function SettingsView({
         return;
       }
       if (plan.conflicting.length === 0) {
-        const result = await writeMarkdownExport(plan, api.entries);
-        showToast(`已写入 ${result.written} 份 Markdown，${result.unchanged} 份内容相同未改动。`);
+        const result = await writeMarkdownExport(plan);
+        showToast(`已写入 ${result.written} 份 Markdown，${result.unchanged} 份内容相同未改动${result.skipped ? `，另有 ${result.skipped} 份文件发生变化，已跳过` : ''}。`);
       } else {
         setFolderPlan(plan);
         showToast(`发现 ${plan.conflicting.length} 份同名但内容不同的文件，尚未写入。`, 'info');
@@ -255,7 +255,7 @@ export function SettingsView({
     ) return;
     setBusy('folder');
     try {
-      const result = await writeMarkdownExport(folderPlan, api.entries, { overwriteConflicts });
+      const result = await writeMarkdownExport(folderPlan, { overwriteConflicts });
       setFolderPlan(null);
       showToast(
         `已写入 ${result.written} 份 Markdown，${result.unchanged} 份内容相同${result.skipped ? `，跳过 ${result.skipped} 份不同文件` : ''}。`

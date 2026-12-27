@@ -382,8 +382,8 @@ export function Composer({
   }, [api.activeBackground?.label, background, mode]);
 
   const platformStats = useMemo(
-    () => shoppingPlatformStats(api.entries, customPlatforms),
-    [api.entries, customPlatforms]
+    () => shoppingOpen ? shoppingPlatformStats(api.entries, customPlatforms) : [],
+    [api.entries, customPlatforms, shoppingOpen]
   );
   const shoppingPreview = useMemo(() => {
     const result = formatPurchaseLine({
@@ -394,10 +394,12 @@ export function Composer({
     });
     return 'line' in result ? result.line : null;
   }, [shoppingAmount, shoppingPlatform, shoppingProduct, shoppingQuantity]);
-  const locationSuggestions = useMemo(
-    () => recentLocations(api.entries, location, 6),
-    [api.entries, location]
+  // One spare suggestion replaces the current location while typing.
+  const recent = useMemo(
+    () => locationOpen ? recentLocations(api.entries, '', 7) : [],
+    [api.entries, locationOpen]
   );
+  const locationSuggestions = recent.filter(name => name !== location.trim()).slice(0, 6);
   const selectedQuickItems = new Set(parseItems(itemsText));
 
   useEffect(() => {

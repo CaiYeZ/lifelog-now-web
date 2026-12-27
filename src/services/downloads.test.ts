@@ -47,6 +47,19 @@ class MemoryDirectory implements DirectoryHandle {
 }
 
 describe('browser folder export safety', () => {
+  it('protects edits and new files made after preview, even with overwrite enabled', async () => {
+    const directory = new MemoryDirectory();
+    directory.files.set('2026-12-25.md', '原稿');
+    const entries = [makeEntry('导出'), { ...makeEntry('第二天'), dayKey: '2026-12-26' }];
+    const plan = await planMarkdownExport(entries, directory);
+    directory.files.set('2026-12-25.md', '新修改');
+    directory.files.set('2026-12-26.md', '新建');
+    expect(await writeMarkdownExport(plan, { overwriteConflicts: true })).toEqual({
+      written: 0, unchanged: 0, skipped: 2
+    });
+    expect(directory.writes).toBe(0);
+  });
+
   it('plans new, identical and conflicting files, then skips conflicts by default', async () => {
     const entries = [makeEntry('新稿')];
     const directory = new MemoryDirectory();
@@ -54,7 +67,7 @@ describe('browser folder export safety', () => {
     expect(initial.missing).toEqual(['2026-12-25.md']);
     expect(initial.conflicting).toEqual([]);
 
-    await writeMarkdownExport(initial, entries);
+    await writeMarkdownExport(initial);
     expect(directory.files.get('2026-12-25.md')).toContain('新稿');
     expect(await planMarkdownExport(entries, directory)).toMatchObject({
       missing: [],
@@ -65,11 +78,11 @@ describe('browser folder export safety', () => {
     directory.files.set('2026-12-25.md', '手写原稿\n');
     const changed = await planMarkdownExport(entries, directory);
     expect(changed.conflicting).toEqual(['2026-12-25.md']);
-    const skipped = await writeMarkdownExport(changed, entries);
+    const skipped = await writeMarkdownExport(changed);
     expect(skipped).toEqual({ written: 0, unchanged: 0, skipped: 1 });
     expect(directory.files.get('2026-12-25.md')).toBe('手写原稿\n');
 
-    const overwritten = await writeMarkdownExport(changed, entries, { overwriteConflicts: true });
+    const overwritten = await writeMarkdownExport(changed, { overwriteConflicts: true });
     expect(overwritten.written).toBe(1);
     expect(directory.files.get('2026-12-25.md')).toContain('新稿');
   });

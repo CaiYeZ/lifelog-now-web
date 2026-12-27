@@ -120,7 +120,13 @@ describe('Typora Markdown projection', () => {
   it('groups entries by their stored logical day', () => {
     const yesterday = make({ dayKey: '2026-12-24', items: ['昨夜'] }, 'a');
     const today = make({ dayKey: '2026-12-25', items: ['今天'] }, 'b');
-    const files = generateMarkdownFiles([today, yesterday]);
+    const deleted = { ...today, id: 'removed', dayKey: '2026-12-26', deletedAt: 1 };
+    const second = { ...yesterday, id: 'c', observedAt: yesterday.observedAt + 1, items: ['第二条'] };
+    const entries = [today, second, deleted, yesterday];
+    const files = generateMarkdownFiles(entries);
+    for (const file of files) {
+      expect(file.content).toBe(renderDailyMarkdown(entries, file.dayKey));
+    }
     expect(files.map((file) => file.filename)).toEqual(['2026-12-24.md', '2026-12-25.md']);
   });
 });

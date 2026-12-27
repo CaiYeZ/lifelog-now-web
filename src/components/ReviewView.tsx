@@ -9,7 +9,8 @@ import {
   SlidersHorizontal,
   X
 } from 'lucide-react';
-import { buildActivityMap, firstRecordedDay } from '../domain/activity';
+import { searchReview } from '../domain/reviewSearch';
+import { buildActivityMap } from '../domain/activity';
 import { buildArchiveYears, type ArchiveMonth } from '../domain/archive';
 import {
   countLegacyTimeBlocks,
@@ -48,18 +49,6 @@ function snippetFor(entry: Entry): string {
     (entry.background
       ? `${BACKGROUND_KIND_LABEL[backgroundKindOf(entry.backgroundKind)]}：${entry.background}`
       : '');
-}
-
-function entryMatches(entry: Entry, needle: string): boolean {
-  const haystack = [
-    ...entry.items,
-    entry.note,
-    entry.background ?? '',
-    entry.location ?? ''
-  ]
-    .join('\n')
-    .toLowerCase();
-  return applyTyporaSmartDashes(haystack).includes(applyTyporaSmartDashes(needle));
 }
 
 function dayCard(
@@ -177,18 +166,12 @@ export function ReviewView({
   ) => void;
 }) {
   const active = useMemo(() => api.entries.filter((entry) => entry.deletedAt === null), [api.entries]);
-  const allDays = useMemo(
-    () => [...new Set([...active.map((entry) => entry.dayKey), ...api.legacyDocuments.map((document) => document.dayKey)])].sort().reverse(),
-    [active, api.legacyDocuments]
-  );
   const activity = useMemo(
     () => buildActivityMap(api.entries, api.legacyDocuments),
     [api.entries, api.legacyDocuments]
   );
-  const earliestDay = useMemo(
-    () => firstRecordedDay(api.entries, api.legacyDocuments),
-    [api.entries, api.legacyDocuments]
-  );
+  const allDays = useMemo(() => [...activity.keys()].sort().reverse(), [activity]);
+  const earliestDay = allDays.at(-1) ?? null;
 
   const [locationFilter, setLocationFilter] = useState('all');
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
@@ -259,24 +242,10 @@ export function ReviewView({
     [dayMap, legacyByDay]
   );
   const needle = query.trim().toLowerCase();
-  const searchResults = useMemo(() => {
-    if (!needle) return [];
-    const matches: (
-      | { kind: 'legacy'; id: string; dayKey: string; document: LegacyDocument }
-      | { kind: 'entry'; id: string; dayKey: string; entry: Entry }
-    )[] = [];
-    const displayNeedle = applyTyporaSmartDashes(needle);
-    for (const document of visibleLegacy) {
-      if (!applyTyporaSmartDashes(document.content.toLowerCase()).includes(displayNeedle)) continue;
-      matches.push({ kind: 'legacy', id: document.id, dayKey: document.dayKey, document });
-    }
-    for (const entry of [...visibleEntries].reverse()) {
-      if (!entryMatches(entry, needle)) continue;
-      matches.push({ kind: 'entry', id: entry.id, dayKey: entry.dayKey, entry });
-    }
-    return matches.sort((a, b) => b.dayKey.localeCompare(a.dayKey));
-  }, [needle, visibleEntries, visibleLegacy]);
-  const matchCount = searchResults.length;
+  const { results: searchResults, count: matchCount } = useMemo(
+    () => searchReview(days, dayMap, legacyByDay, needle, searchLimit),
+    [days, dayMap, legacyByDay, needle, searchLimit]
+  );
   const archiveYears = useMemo(() => buildArchiveYears(days), [days]);
   const openMonthData = useMemo(
     () => openMonth
@@ -491,7 +460,7 @@ export function ReviewView({
           ) : (
             <>
               <div className="search-result-list">
-                {searchResults.slice(0, searchLimit).map((result) => {
+                {searchResults.map((result) => {
                   if (result.kind === 'legacy') {
                     return (
                       <button

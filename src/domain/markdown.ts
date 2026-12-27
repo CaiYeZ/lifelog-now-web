@@ -7,10 +7,6 @@ export interface MarkdownFile {
   content: string;
 }
 
-export function activeEntries(entries: Entry[]): Entry[] {
-  return entries.filter((entry) => entry.deletedAt === null);
-}
-
 function compareEntries(a: Entry, b: Entry): number {
   return a.observedAt - b.observedAt || a.createdAt - b.createdAt ||
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -85,12 +81,16 @@ export function renderDailyMarkdown(entries: Entry[], dayKey: string): string {
 }
 
 export function generateMarkdownFiles(entries: Entry[]): MarkdownFile[] {
-  const days = [
-    ...new Set(activeEntries(entries).map((entry) => entry.dayKey))
-  ].sort();
-  return days.map((dayKey) => ({
+  const byDay = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    if (entry.deletedAt !== null) continue;
+    const group = byDay.get(entry.dayKey);
+    if (group) group.push(entry);
+    else byDay.set(entry.dayKey, [entry]);
+  }
+  return [...byDay.keys()].sort().map((dayKey) => ({
     dayKey,
     filename: `${dayKey}.md`,
-    content: renderDailyMarkdown(entries, dayKey)
+    content: renderDailyMarkdown(byDay.get(dayKey)!, dayKey)
   }));
 }
