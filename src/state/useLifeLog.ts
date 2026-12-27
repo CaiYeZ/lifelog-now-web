@@ -117,6 +117,7 @@ function readSettings(): LocalSettings {
     return {
       deviceName: typeof saved.deviceName === 'string' ? saved.deviceName : defaults.deviceName,
       driveFolderName: typeof saved.driveFolderName === 'string' ? saved.driveFolderName : defaults.driveFolderName,
+      driveRevision: typeof saved.driveRevision === 'string' ? saved.driveRevision : undefined,
       googleClientId: typeof saved.googleClientId === 'string' ? saved.googleClientId : defaults.googleClientId,
       lastSyncAt: typeof saved.lastSyncAt === 'number' && Number.isFinite(saved.lastSyncAt) ? saved.lastSyncAt : null,
       dayBoundaryHour:
@@ -163,16 +164,22 @@ function readBackground(deviceId: string): ActiveBackground | null {
   }
 }
 
-function readSessionToken(clientId: string): string | null {
+function sameTarget(a: LocalSettings, b: LocalSettings): boolean {
+  return a.driveRevision === b.driveRevision && a.googleClientId === b.googleClientId &&
+    a.driveFolderName === b.driveFolderName;
+}
+
+function readSessionToken({ googleClientId: clientId, driveRevision }: LocalSettings): string | null {
   if (!clientId.trim()) return null;
   try {
     const raw = sessionStorage.getItem(TOKEN_KEY);
     if (!raw) return null;
-    const saved = JSON.parse(raw) as { accessToken?: unknown; expiresAt?: unknown; clientId?: unknown };
+    const saved = JSON.parse(raw) as { accessToken?: unknown; expiresAt?: unknown; clientId?: unknown; driveRevision?: unknown };
     if (
       typeof saved.accessToken !== 'string' ||
       typeof saved.expiresAt !== 'number' ||
       saved.expiresAt <= Date.now() + 30_000 ||
+      saved.driveRevision !== driveRevision ||
       saved.clientId !== clientId.trim()
     ) {
       sessionStorage.removeItem(TOKEN_KEY);
@@ -184,13 +191,14 @@ function readSessionToken(clientId: string): string | null {
   }
 }
 
-function storeSessionToken(accessToken: string, expiresIn: number, clientId: string): void {
+function storeSessionToken(accessToken: string, expiresIn: number, clientId: string, driveRevision?: string): void {
   try {
     sessionStorage.setItem(
       TOKEN_KEY,
       JSON.stringify({
         accessToken,
         expiresAt: Date.now() + expiresIn * 1_000,
+        driveRevision,
         clientId: clientId.trim()
       })
     );
@@ -223,7 +231,7 @@ export function useLifeLog() {
   const repositoryRef = useRef<LifeLogRepository | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
-  const [initialToken] = useState(() => readSessionToken(settings.googleClientId));
+  const [initialToken] = useState(() => readSessionToken(settings));
   const [online, setOnline] = useState(() => navigator.onLine);
   const [connected, setConnected] = useState(() => Boolean(initialToken));
   const [syncing, setSyncing] = useState(false);
@@ -303,16 +311,37 @@ export function useLifeLog() {
     setDirtyState(count > 0 || localStorage.getItem(DIRTY_KEY) === '1');
   }, []);
 
+  const applySettings = useCallback((next: LocalSettings) => {
+    if (!sameTarget(next, settingsRef.current)) {
+      tokenRef.current = null;
+      try {
+        sessionStorage.removeItem(TOKEN_KEY);
+      } catch {
+        // The in-memory credential is already gone.
+      }
+      setConnected(false);
+      setSyncError(null);
+      setSyncWarnings([]);
+      setLastSyncSummary(null);
+      failedAutoSyncRef.current = null;
+      lastAutoPullRef.current = 0;
+    }
+    settingsRef.current = next;
+    setSettings(next);
+  }, []);
+
   useEffect(() => {
     // A successful upload in another tab may clear the counter without a row change.
     const onStorage = (event: StorageEvent) => {
-      if (event.storageArea === localStorage && (event.key === PENDING_SAVES_KEY || event.key === DIRTY_KEY)) {
+      if (event.storageArea !== localStorage) return;
+      if (event.key === SETTINGS_KEY || event.key === null) applySettings(readSettings());
+      if (event.key === PENDING_SAVES_KEY || event.key === DIRTY_KEY || event.key === null) {
         refreshPending();
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [refreshPending]);
+  }, [applySettings, refreshPending]);
 
   const markLocalChange = useCallback((savedRecords = 1) => {
     localVersionRef.current += 1;
@@ -430,20 +459,23 @@ export function useLifeLog() {
     // Preserve settings saved in another tab and invalidate stale credentials.
     const next = { ...readSettings(), ...patch };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-    if (next.googleClientId !== settingsRef.current.googleClientId ||
-        next.driveFolderName !== settingsRef.current.driveFolderName) {
-      tokenRef.current = null;
-      try {
-        sessionStorage.removeItem(TOKEN_KEY);
-      } catch {
-        // Nothing else to clear when session storage is unavailable.
+    applySettings(next);
+  }, [applySettings]);
+
+  // Serialize target changes with snapshot merges and pending-count settlement.
+  const saveDriveTarget = useCallback((googleClientId: string, driveFolderName: string) =>
+    withWriteLock(async () => {
+      const current = readSettings();
+      if (!sameTarget(current, settings)) {
+        applySettings(current);
+        return false;
       }
-      setConnected(false);
-      setSyncError(null);
-    }
-    settingsRef.current = next;
-    setSettings(next);
-  }, []);
+      updateSettings({
+        googleClientId, driveFolderName, driveRevision: crypto.randomUUID(),
+        lastSyncAt: null, lastSyncDevices: null
+      });
+      return true;
+    }), [applySettings, settings, updateSettings, withWriteLock]);
 
   const addEntry = useCallback(
     async (input: LogDraft): Promise<Entry> => {
@@ -673,10 +705,18 @@ export function useLifeLog() {
     [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
-  const runSync = useCallback(async (): Promise<SyncResult> => {
+  const runSync = useCallback(async (target: LocalSettings): Promise<SyncResult> => {
     if (syncingRef.current) throw new Error('正在同步，请稍候。');
     if (!navigator.onLine) throw new Error('现在离线。记录仍保存在本机，联网后再同步。');
-    const clientId = settingsRef.current.googleClientId.trim();
+    const ensureCurrent = () => {
+      const current = readSettings();
+      if (!sameTarget(target, current)) {
+        applySettings(current);
+        throw new Error('同步配置已更改，请重新连接。');
+      }
+    };
+    ensureCurrent();
+    const clientId = target.googleClientId.trim();
     if (!clientId) throw new Error('还没有配置 Google OAuth 客户端 ID。');
     const repo = repositoryRef.current;
     if (!repo) throw new Error('本机记录库尚未准备好。');
@@ -690,19 +730,24 @@ export function useLifeLog() {
       let token = tokenRef.current;
       if (!token) {
         const grant = await fetchDriveAccessToken(clientId);
+        ensureCurrent();
         token = grant.accessToken;
         tokenRef.current = token;
-        storeSessionToken(token, grant.expiresIn, clientId);
+        storeSessionToken(token, grant.expiresIn, clientId, target.driveRevision);
       }
       setConnected(true);
       failedAutoSyncRef.current = null;
-      const remote = new GoogleDriveRemote(token, settingsRef.current.driveFolderName.trim() || 'Lifelog 同步');
+      const remote = new GoogleDriveRemote(token, target.driveFolderName.trim() || 'Lifelog 同步', (url, init) => {
+        ensureCurrent();
+        return fetch(url, init);
+      });
       let result: SyncResult;
       try {
         result = await synchronizeSnapshots(entriesRef.current, deviceIdRef.current, remote, {
-          deviceName: settingsRef.current.deviceName,
+          deviceName: target.deviceName,
           localLegacyDocuments: legacyDocumentsRef.current,
           onMerged: (merged, mergedLegacyDocuments) => withWriteLock(async () => {
+            ensureCurrent();
             const writeId = advanceWriteId();
             const combined = await repo.mergeSnapshot(merged, mergedLegacyDocuments);
             applyEntries(sortEntries(combined.entries), writeId);
@@ -712,6 +757,7 @@ export function useLifeLog() {
           })
         });
       } catch (error) {
+        ensureCurrent();
         if (error instanceof DriveRequestError && error.status === 401) {
           tokenRef.current = null;
           try {
@@ -724,42 +770,46 @@ export function useLifeLog() {
         throw error;
       }
 
+      ensureCurrent();
       setSyncWarnings(result.warnings);
       if (!result.uploaded) {
         const message = `已合并其他设备的记录，但上传本机快照失败：${result.uploadError ?? '未知错误'}`;
         setSyncError(message);
         throw new Error(message);
       }
-      const stamp = Date.now();
-      updateSettings({ lastSyncAt: stamp, lastSyncDevices: result.devices });
       // Everything uploaded is aligned with Drive. Saves made while this sync
       // was running stay pending, so they can trigger the next sync at the
       // configured frequency.
       await withWriteLock(async () => {
+        ensureCurrent();
+        updateSettings({ lastSyncAt: Date.now(), lastSyncDevices: result.devices });
         const count = sharedPendingSaves(settingsRef.current.syncEveryRecords);
         const remaining = Math.max(0, count - startPendingSaves);
         setPendingSaves(remaining);
         setDirtyFlag(remaining > 0);
       });
+      ensureCurrent();
       failedAutoSyncRef.current = null;
       setLastSyncSummary(
         `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`
       );
       return result;
     } catch (error) {
+      ensureCurrent();
       setSyncError(errorText(error));
       throw error;
     } finally {
       syncingRef.current = false;
       setSyncing(false);
     }
-  }, [applyEntries, applyLegacyDocuments, setDirtyFlag, setPendingSaves, updateSettings, notifyPeers, withWriteLock]);
+  }, [applyEntries, applyLegacyDocuments, applySettings, setDirtyFlag, setPendingSaves, updateSettings, notifyPeers, withWriteLock]);
 
   const syncWithDrive = useCallback(async (): Promise<SyncResult> => {
-    if (!navigator.locks) return runSync();
+    const target = settingsRef.current;
+    if (!navigator.locks) return runSync(target);
     return navigator.locks.request('lifelog-drive-sync', { ifAvailable: true }, async lock => {
       if (!lock) throw new Error('其他页面正在同步，请稍候。');
-      return runSync();
+      return runSync(target);
     });
   }, [runSync]);
 
@@ -769,6 +819,7 @@ export function useLifeLog() {
     const signature = `${pendingSaves}:${localVersion}:${settings.syncEveryRecords}`;
     if (failedAutoSyncRef.current === signature) return;
     const timer = window.setTimeout(() => {
+      if (!tokenRef.current) return;
       void syncWithDrive().catch(() => {
         // Keep the pending saves for the next save, reconnect or manual sync,
         // but do not spin on the same failed batch every second.
@@ -795,7 +846,7 @@ export function useLifeLog() {
   useEffect(() => {
     if (!ready || !connected || !online) return;
     const pullIfDue = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (!tokenRef.current || document.visibilityState === 'hidden') return;
       if (Date.now() - lastAutoPullRef.current < 10_000) return;
       // Syncing also uploads locally saved records. Until the configured number
       // of saves is reached, leave this batch alone so the cadence is honored.
@@ -837,6 +888,7 @@ export function useLifeLog() {
     deviceId,
     settings,
     updateSettings,
+    saveDriveTarget,
     addEntry,
     editExisting,
     removeExisting,

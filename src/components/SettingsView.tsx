@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -83,6 +83,15 @@ export function SettingsView({
   const [legacyPreview, setLegacyPreview] = useState<LegacyPreview | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setClientId(settings.googleClientId);
+    setFolderName(settings.driveFolderName);
+  }, [settings.googleClientId, settings.driveFolderName, settings.driveRevision]);
+
+  useEffect(() => {
+    setSyncEveryText(String(settings.syncEveryRecords));
+  }, [settings.syncEveryRecords]);
+
   const preferenceDirty =
     deviceName.trim() !== settings.deviceName || boundary !== settings.dayBoundaryHour;
   const driveDirty =
@@ -136,11 +145,16 @@ export function SettingsView({
     showToast('记录偏好已保存。新的作息界线只作用于之后写下的记录。');
   };
 
-  const saveDriveSettings = () => {
-    api.updateSettings({
-      googleClientId: clientId.trim(),
-      driveFolderName: folderName.trim() || 'Lifelog 同步'
-    });
+  const saveDriveSettings = async () => {
+    try {
+      if (!await api.saveDriveTarget(clientId.trim(), folderName.trim() || 'Lifelog 同步')) {
+        showToast('另一页面已更改同步配置，请核对后再保存。', 'info');
+        return;
+      }
+    } catch {
+      showToast('保存同步配置失败，请重试。', 'error');
+      return;
+    }
     showToast('Google Drive 配置已保存在这台设备上。');
   };
 

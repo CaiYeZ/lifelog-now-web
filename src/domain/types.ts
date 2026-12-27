@@ -98,6 +98,7 @@ export interface SyncDeviceInfo {
 }
 
 export interface LocalSettings {
+  driveRevision?: string;
   dayBoundaryHour: number;
   deviceName: string;
   googleClientId: string;

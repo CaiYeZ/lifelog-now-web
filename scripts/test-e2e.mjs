@@ -2492,6 +2492,92 @@ try {
   await syncTab.locator('.settings-view button').filter({ hasText: '连接 Drive 并同步' }).waitFor();
   assert.equal(await syncTab.evaluate(() => sessionStorage.getItem('lifelog.driveToken.v1')), null);
   assert.equal(await writer.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1')), '2');
+  // Hold a real UI-triggered request across a target change in another tab.
+  const changeTarget = async (selector, value) => {
+    await writer.goto(BASE + '#/settings');
+    await writer.getByText('展开配置', { exact: true }).click();
+    await writer.locator(selector).fill(value);
+    await writer.getByText('保存同步配置', { exact: true }).click();
+    await toast(writer, 'Google Drive 配置已保存');
+    await writer.goto(BASE);
+  };
+  await syncTab.evaluate(() => { window.expireNext = false; window.finishUpload = null; });
+  const connectDrive = syncTab.locator('.settings-view button').filter({ hasText: '连接 Drive 并同步' });
+  await syncTab.evaluate(() => {
+    window.google = { accounts: { oauth2: { initTokenClient: ({ callback }) => ({
+      requestAccessToken() {
+        window.grant = () => callback({ access_token: 'new-token', expires_in: 3600 });
+      }
+    }) } } };
+  });
+  const connect = async () => {
+    await syncTab.evaluate(() => { window.grant = null; });
+    await connectDrive.click();
+    await syncTab.waitForFunction(() => Boolean(window.grant));
+  };
+  await connect();
+  await syncTab.evaluate(() => window.grant());
+  await syncTab.waitForFunction(() => Boolean(window.finishUpload));
+  await changeTarget('#drive-folder', 'second-folder');
+  await writeLocal('切换后新增');
+  await syncTab.evaluate(() => window.finishUpload());
+  await connectDrive.waitFor({ timeout: 4000 });
+  const checkPending = async () => {
+    const state = await syncTab.evaluate(() => ({
+      count: localStorage.getItem('lifelog.pendingSaves.v1'),
+      dirty: localStorage.getItem('lifelog.dirty.v1'),
+      settings: JSON.parse(localStorage.getItem('lifelog.settings.v1')),
+      token: sessionStorage.getItem('lifelog.driveToken.v1')
+    }));
+    assert.equal(state.count, '3');
+    assert.equal(state.dirty, '1');
+    assert.equal(state.token, null);
+    assert.equal(state.settings.lastSyncAt, null);
+    assert.equal(state.settings.lastSyncDevices, null);
+    assert.equal(state.settings.driveFolderName, 'second-folder');
+  };
+  await checkPending();
+  pass('跨页更换目录后旧上传不能结算新目标');
+  await connect();
+  await changeTarget('#client-id', 'second-client');
+  await syncTab.evaluate(() => { window.finishUpload = null; window.grant(); });
+  await connectDrive.waitFor({ timeout: 4000 });
+  await checkPending();
+  assert.equal(await syncTab.evaluate(() => window.finishUpload === null), true);
+  await connect();
+  await syncTab.evaluate(() => window.grant());
+  await syncTab.waitForFunction(() => Boolean(window.finishUpload));
+  await syncTab.evaluate(() => window.finishUpload());
+  await syncNow.waitFor();
+  await syncTab.waitForFunction(() => !localStorage.getItem('lifelog.dirty.v1'));
+  pass('延迟授权失效，新客户端连接后正常同步');
+  await writer.goto(BASE + '#/settings');
+  await writer.locator('#sync-every-records').fill('9');
+  await writer.locator('#sync-every-records').press('Enter');
+  await syncTab.waitForFunction(() => document.querySelector('#sync-every-records')?.value === '9');
+  assert.equal(await syncNow.isEnabled(), true);
+  await writer.goto(BASE);
+  await writeLocal('切回原配置');
+  await syncTab.evaluate(() => {
+    const previous = window.fetch;
+    window.finishUpload = null;
+    window.fetch = async (url, init) => {
+      if (String(url).startsWith('https://www.googleapis.com/') && !String(url).includes('mimeType')) {
+        await new Promise(resolve => { window.resumeListing = resolve; });
+        return Response.json({ files: [] });
+      }
+      return previous(url, init);
+    };
+  });
+  await syncNow.click();
+  await syncTab.waitForFunction(() => Boolean(window.resumeListing));
+  await changeTarget('#drive-folder', 'temporary-folder');
+  await changeTarget('#drive-folder', 'second-folder');
+  await syncTab.evaluate(() => window.resumeListing());
+  await connectDrive.waitFor({ timeout: 4000 });
+  assert.equal(await syncTab.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1')), '1');
+  assert.equal(await syncTab.evaluate(() => sessionStorage.getItem('lifelog.driveToken.v1')), null);
+  pass('仅修改频率保持连接，列举快照时切换再切回原目录仍中止旧同步');
   await syncTab.evaluate(() => new Promise(ready => {
     void navigator.locks.request('lifelog-write', () => new Promise(release => {
       window.releaseWrite = release;
