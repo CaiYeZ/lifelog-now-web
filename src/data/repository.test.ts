@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEntry } from '../domain/entries';
 import { createLegacyDocument } from '../domain/legacy';
 import { LifeLogRepository } from './repository';
@@ -43,6 +43,47 @@ function make(text: string) {
 }
 
 describe('IndexedDB repository', () => {
+  it('rolls back queued entries when a manuscript cannot be cloned', async () => {
+    const repo = await LifeLogRepository.open('lifelog-rollback-' + crypto.randomUUID());
+    opened.push(repo);
+    const manuscript = createLegacyDocument({
+      dayKey: '2026-12-24', sourcePath: '2026-12-24.md', content: '原稿'
+    });
+    const invalid = { ...manuscript, uncloneable: () => undefined };
+    await expect(repo.mergeSnapshot([make('不应写入')], [invalid])).rejects.toMatchObject({
+      name: 'DataCloneError'
+    });
+    expect(await repo.all()).toEqual([]);
+    expect(await repo.allLegacyDocuments()).toEqual([]);
+  });
+
+  it('writes only changed rows across both stores and skips repeated imports', async () => {
+    const repo = await LifeLogRepository.open('lifelog-delta-' + crypto.randomUUID());
+    opened.push(repo);
+    const unchanged = make('保留');
+    const original = make('旧稿');
+    const added = make('新增');
+    const edited = { ...original, rev: 2, items: ['新稿'] };
+    const manuscript = createLegacyDocument({
+      dayKey: '2026-12-24', sourcePath: '2026-12-24.md', content: '原稿'
+    });
+    await repo.putMany([unchanged, original]);
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    try {
+      const result = await repo.mergeSnapshot([unchanged, edited, added, added], [manuscript]);
+      expect(result.summary).toEqual({
+        added: 1, updated: 1, conflicts: 0, legacyAdded: 1, legacyUpdated: 0
+      });
+      expect(put).toHaveBeenCalledTimes(3);
+      put.mockClear();
+      const repeat = await repo.mergeSnapshot(result.entries, result.legacyDocuments);
+      expect(repeat.changed).toBe(false);
+      expect(put).not.toHaveBeenCalled();
+    } finally {
+      put.mockRestore();
+    }
+  });
+
   it('saves records locally and reads them back after reopening', async () => {
     const name = `lifelog-test-${Date.now()}-${Math.random()}`;
     const first = await LifeLogRepository.open(name);

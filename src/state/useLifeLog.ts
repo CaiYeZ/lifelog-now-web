@@ -3,11 +3,10 @@ import { LifeLogRepository } from '../data/repository';
 import { parseBackupFile } from '../domain/backup';
 import { createEntry, draftIsEmpty } from '../domain/entries';
 import {
-  mergeLegacyDocuments,
   planLegacyImport,
   type ImportedLegacyFile
 } from '../domain/legacy';
-import { deleteEntry, editEntry, mergeCollections, stableStringify } from '../domain/merge';
+import { deleteEntry, editEntry } from '../domain/merge';
 import { applyImportedPreferences } from '../domain/preferences';
 import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
@@ -40,6 +39,19 @@ const BACKGROUND_KEY = 'lifelog.activeBackground.v1';
 const TOKEN_KEY = 'lifelog.driveToken.v1';
 const WRITE_KEY = 'lifelog.lastEntryWrite';
 const DIRTY_KEY = 'lifelog.dirty.v1';
+
+interface RowNotice {
+  id: string;
+  previous: string | null;
+  writeId: string;
+}
+
+// Invalidate old snapshots before writing, so a failed write only costs a reload.
+function advanceWriteId(): string {
+  const id = crypto.randomUUID();
+  localStorage.setItem(WRITE_KEY, id);
+  return id;
+}
 
 function getDeviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -230,9 +242,8 @@ export function useLifeLog() {
   const failedAutoSyncRef = useRef<string | null>(null);
 
   const lastWrite = useRef<string | null>(null);
-  const applyEntries = useCallback((next: Entry[], writeId: string | null = null) => {
+  const applyEntries = useCallback((sorted: Entry[], writeId: string | null) => {
     lastWrite.current = writeId;
-    const sorted = writeId ? next : sortEntries(next);
     entriesRef.current = sorted;
     setEntries(sorted);
   }, []);
@@ -243,8 +254,8 @@ export function useLifeLog() {
     setLegacyDocuments(sorted);
   }, []);
 
-  const notifyPeers = useCallback(() => {
-    channelRef.current?.postMessage({ type: 'lifelog-changed', at: Date.now() });
+  const notifyPeers = useCallback((row?: RowNotice) => {
+    channelRef.current?.postMessage({ type: 'lifelog-changed', row });
   }, []);
 
   const withWriteLock = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
@@ -261,13 +272,13 @@ export function useLifeLog() {
   // Under lifelog-write, a matching token proves no other tab wrote since our
   // last save, even if its BroadcastChannel notification hasn't arrived yet.
   const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
-    const cached = navigator.locks && lastWrite.current &&
-      lastWrite.current === localStorage.getItem(WRITE_KEY);
-    const writeId = crypto.randomUUID();
-    localStorage.setItem(WRITE_KEY, writeId);
+    const previous = localStorage.getItem(WRITE_KEY);
+    const cached = navigator.locks && previous && lastWrite.current === previous;
+    const writeId = advanceWriteId();
     const base = cached ? entriesRef.current : sortEntries(await repo.all());
     await repo.put(entry);
     applyEntries(upsertSorted(base, entry), writeId);
+    return { id: entry.id, previous, writeId };
   }, [applyEntries]);
 
   const setDirtyFlag = useCallback((value: boolean) => {
@@ -324,15 +335,16 @@ export function useLifeLog() {
       .then(async (repo) => {
         if (disposed) { repo.close(); return; }
         repository = repo;
-        const [stored, storedLegacy] = await Promise.all([
-          repo.all(),
-          repo.allLegacyDocuments()
-        ]);
-        if (disposed) return;
-        repositoryRef.current = repo;
-        applyEntries(stored);
-        applyLegacyDocuments(storedLegacy);
-        setReady(true);
+        await withWriteLock(async () => {
+          if (disposed) return;
+          const [stored, storedLegacy] = await Promise.all([repo.all(), repo.allLegacyDocuments()]);
+          if (disposed) return;
+          repositoryRef.current = repo;
+          const writeId = localStorage.getItem(WRITE_KEY) ?? advanceWriteId();
+          applyEntries(sortEntries(stored), writeId);
+          applyLegacyDocuments(storedLegacy);
+          setReady(true);
+        });
       })
       .catch((error) => {
         if (disposed) return;
@@ -344,19 +356,26 @@ export function useLifeLog() {
       repository?.close();
       repositoryRef.current = null;
     };
-  }, [applyEntries, applyLegacyDocuments]);
+  }, [applyEntries, applyLegacyDocuments, withWriteLock]);
 
   /** Pick up writes committed by another tab and refresh local UI from IndexedDB. */
-  const refreshFromRepository = useCallback(async () => {
+  const refreshFromRepository = useCallback(async (notice?: RowNotice) => {
     const repo = repositoryRef.current;
     if (!repo) return;
     try {
-      const [stored, storedLegacy] = await Promise.all([
-        repo.all(),
-        repo.allLegacyDocuments()
-      ]);
-      applyEntries(stored);
-      applyLegacyDocuments(storedLegacy);
+      // Trust only a contiguous update under the same lock. Read the actual
+      // row from IndexedDB; no log content needs to travel over the channel.
+      const current = localStorage.getItem(WRITE_KEY);
+      const incremental = navigator.locks && current && notice?.writeId === current &&
+        notice.previous && notice.previous === lastWrite.current;
+      const row = incremental ? await repo.get(notice.id) : undefined;
+      if (row) {
+        applyEntries(upsertSorted(entriesRef.current, row), current);
+      } else {
+        const [stored, storedLegacy] = await Promise.all([repo.all(), repo.allLegacyDocuments()]);
+        applyEntries(sortEntries(stored), current);
+        applyLegacyDocuments(storedLegacy);
+      }
       const storedBackground = readBackground(deviceIdRef.current);
       activeBackgroundRef.current = storedBackground;
       setActiveBackground(storedBackground);
@@ -377,8 +396,8 @@ export function useLifeLog() {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel('lifelog-web-tabs');
     channelRef.current = channel;
-    channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type === 'lifelog-changed') void withWriteLock(refreshFromRepository);
+    channel.onmessage = (event: MessageEvent<{ type?: string; row?: RowNotice }>) => {
+      if (event.data?.type === 'lifelog-changed') void withWriteLock(() => refreshFromRepository(event.data.row));
     };
     return () => {
       channel.close();
@@ -444,7 +463,7 @@ export function useLifeLog() {
         deviceIdRef.current
       );
       return withWriteLock(async () => {
-        await saveRow(repo, entry);
+        const notice = await saveRow(repo, entry);
         markLocalChange();
         if (entry.mode === 'now' && entry.background) {
           applyBackground({
@@ -455,7 +474,7 @@ export function useLifeLog() {
             entryId: entry.id
           });
         }
-        notifyPeers();
+        notifyPeers(notice);
         return entry;
       });
     },
@@ -474,7 +493,7 @@ export function useLifeLog() {
         if (draftIsEmpty({ ...draft, items: next.items })) {
           throw new Error('记录不能留空；如果不再需要，可以删除这一条。');
         }
-        await saveRow(repo, next);
+        const notice = await saveRow(repo, next);
         markLocalChange();
         const active = readBackground(deviceIdRef.current);
         if (active?.entryId === id) {
@@ -488,7 +507,7 @@ export function useLifeLog() {
             applyBackground(null);
           }
         }
-        notifyPeers();
+        notifyPeers(notice);
         return next;
       });
     },
@@ -503,11 +522,11 @@ export function useLifeLog() {
         const current = await repo.get(id);
         if (!current) return;
         const next = deleteEntry(current, deviceIdRef.current);
-        await saveRow(repo, next);
+        const notice = await saveRow(repo, next);
         markLocalChange();
         const active = readBackground(deviceIdRef.current);
         if (active?.entryId === id) applyBackground(null);
-        notifyPeers();
+        notifyPeers(notice);
       });
     },
     [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]
@@ -541,10 +560,10 @@ export function useLifeLog() {
         },
         deviceIdRef.current
       );
-      await saveRow(repo, entry);
+      const notice = await saveRow(repo, entry);
       markLocalChange();
       applyBackground(null);
-      notifyPeers();
+      notifyPeers(notice);
       return entry;
     });
   }, [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]);
@@ -563,46 +582,16 @@ export function useLifeLog() {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       return withWriteLock(async () => {
-        const stored = await repo.all();
-        const storedLegacy = await repo.allLegacyDocuments();
-        const previous = new Map(stored.map((entry) => [entry.id, entry]));
-        const previousLegacy = new Map(storedLegacy.map((document) => [document.id, document]));
-        const result = mergeCollections(stored, incoming);
-        let added = 0;
-        let updated = 0;
-        for (const entry of result.entries) {
-          const old = previous.get(entry.id);
-          if (!old) added += 1;
-          else if (stableStringify(old) !== stableStringify(entry)) updated += 1;
-        }
-        const legacyResult = mergeLegacyDocuments(storedLegacy, incomingLegacyDocuments);
-        let legacyAdded = 0;
-        let legacyUpdated = 0;
-        for (const document of legacyResult.documents) {
-          const old = previousLegacy.get(document.id);
-          if (!old) legacyAdded += 1;
-          else if (stableStringify(old) !== stableStringify(document)) legacyUpdated += 1;
-        }
-        if (result.changedLocal) {
-          localStorage.removeItem(WRITE_KEY);
-          await repo.putMany(result.entries);
-          applyEntries(result.entries);
-        }
-        if (legacyResult.changedLocal) {
-          await repo.putManyLegacyDocuments(legacyResult.documents);
-          applyLegacyDocuments(legacyResult.documents);
-        }
-        if (result.changedLocal || legacyResult.changedLocal) {
+        const writeId = advanceWriteId();
+        const result = await repo.mergeSnapshot(incoming, incomingLegacyDocuments);
+        applyEntries(sortEntries(result.entries), writeId);
+        applyLegacyDocuments(result.legacyDocuments);
+        if (result.changed) {
+          const { added, updated, legacyAdded, legacyUpdated } = result.summary;
           markLocalChange(added + updated + legacyAdded + legacyUpdated);
           notifyPeers();
         }
-        return {
-          added,
-          updated,
-          conflicts: result.conflicts,
-          legacyAdded,
-          legacyUpdated
-        };
+        return result.summary;
       });
     },
     [applyEntries, applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
@@ -641,7 +630,7 @@ export function useLifeLog() {
         const plan = planLegacyImport(stored, files, Date.now(), recordedDays);
         const touched = [...plan.additions, ...plan.updates];
         if (touched.length) {
-          await repo.putManyLegacyDocuments(plan.next);
+          await repo.putManyLegacyDocuments(touched);
           applyLegacyDocuments(plan.next);
           markLocalChange(touched.length);
           notifyPeers();
@@ -712,9 +701,9 @@ export function useLifeLog() {
           deviceName: settingsRef.current.deviceName,
           localLegacyDocuments: legacyDocumentsRef.current,
           onMerged: (merged, mergedLegacyDocuments) => withWriteLock(async () => {
-            localStorage.removeItem(WRITE_KEY);
+            const writeId = advanceWriteId();
             const combined = await repo.mergeSnapshot(merged, mergedLegacyDocuments);
-            applyEntries(combined.entries);
+            applyEntries(sortEntries(combined.entries), writeId);
             applyLegacyDocuments(combined.legacyDocuments);
             if (combined.changed) notifyPeers();
             return combined;

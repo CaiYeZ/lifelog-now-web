@@ -5,6 +5,7 @@ export interface MergeResult {
   entries: Entry[];
   /** True when the local collection gained a new entry or a newer version. */
   changedLocal: boolean;
+  changes: RowChanges<Entry>;
   /** Same revision number edited differently on two devices. Both versions are preserved. */
   conflicts: number;
 }
@@ -81,6 +82,27 @@ export function mergeEntry(a: Entry, b: Entry): { entry: Entry; conflict: boolea
   return { entry, conflict };
 }
 
+interface RowChanges<T> {
+  rows: T[];
+  added: number;
+  updated: number;
+}
+
+/** Merge retains untouched objects, so only replacements need a deep comparison. */
+export function changedRows<T extends { id: string }>(before: T[], after: T[]): RowChanges<T> {
+  const previous = new Map(before.map(row => [row.id, row]));
+  const rows: T[] = [];
+  let added = 0;
+  for (const row of after) {
+    const old = previous.get(row.id);
+    if (old === row) continue;
+    if (!old) added++;
+    else if (stableStringify(old) === stableStringify(row)) continue;
+    rows.push(row);
+  }
+  return { rows, added, updated: rows.length - added };
+}
+
 export function mergeCollections(local: Entry[], remote: Entry[]): MergeResult {
   const merged = new Map<string, Entry>();
   for (const entry of local) {
@@ -88,9 +110,7 @@ export function mergeCollections(local: Entry[], remote: Entry[]): MergeResult {
     merged.set(entry.id, existing ? mergeEntry(existing, entry).entry : entry);
   }
 
-  let changedLocal = false;
   let conflicts = 0;
-  const before = new Map(local.map((entry) => [entry.id, stableStringify(entry)]));
 
   for (const remoteEntry of remote) {
     const current = merged.get(remoteEntry.id);
@@ -103,14 +123,11 @@ export function mergeCollections(local: Entry[], remote: Entry[]): MergeResult {
     if (result.conflict) conflicts += 1;
   }
 
-  for (const [id, entry] of merged) {
-    if (before.get(id) !== stableStringify(entry)) changedLocal = true;
-  }
-
   const entries = [...merged.values()].sort(
     (a, b) => a.observedAt - b.observedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
-  return { entries, changedLocal, conflicts };
+  const changes = changedRows(local, entries);
+  return { entries, changedLocal: changes.rows.length > 0, changes, conflicts };
 }
 
 /** Editing text never changes the original observation time or its time mode. */

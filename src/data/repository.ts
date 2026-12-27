@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { mergeCollections } from '../domain/merge';
+import { changedRows, mergeCollections } from '../domain/merge';
 import { mergeLegacyDocuments } from '../domain/legacy';
 import type { Entry, LegacyDocument } from '../domain/types';
 
@@ -43,13 +43,13 @@ export class LifeLogRepository {
   }
 
   async put(entry: Entry): Promise<void> {
-    await this.db.put('entries', structuredClone(entry));
+    await this.db.put('entries', entry);
   }
 
   async putMany(entries: Entry[]): Promise<void> {
     if (!entries.length) return;
     const tx = this.db.transaction('entries', 'readwrite');
-    await Promise.all([...entries.map((entry) => tx.store.put(structuredClone(entry))), tx.done]);
+    await Promise.all([...entries.map((entry) => tx.store.put(entry)), tx.done]);
   }
 
   async allLegacyDocuments(): Promise<LegacyDocument[]> {
@@ -60,7 +60,7 @@ export class LifeLogRepository {
     if (!documents.length) return;
     const tx = this.db.transaction('legacyDocuments', 'readwrite');
     await Promise.all([
-      ...documents.map((document) => tx.store.put(structuredClone(document))),
+      ...documents.map((document) => tx.store.put(document)),
       tx.done
     ]);
   }
@@ -73,15 +73,31 @@ export class LifeLogRepository {
     const [stored, manuscripts] = await Promise.all([rows.getAll(), docs.getAll()]);
     const merged = mergeCollections(stored, incoming);
     const combined = mergeLegacyDocuments(manuscripts, legacy);
-    await Promise.all([
-      ...(merged.changedLocal ? merged.entries.map(row => rows.put(row)) : []),
-      ...(combined.changedLocal ? combined.documents.map(doc => docs.put(doc)) : []),
-      tx.done
-    ]);
+    const changes = merged.changes;
+    const legacyChanges = changedRows(manuscripts, combined.documents);
+    // A synchronous put error (e.g. invalid data) would otherwise leave
+    // earlier queued writes free to commit, despite the failed import.
+    const pending: Promise<unknown>[] = [tx.done];
+    try {
+      for (const row of changes.rows) pending.push(rows.put(row));
+      for (const doc of legacyChanges.rows) pending.push(docs.put(doc));
+    } catch (error) {
+      tx.abort();
+      await Promise.allSettled(pending);
+      throw error;
+    }
+    await Promise.all(pending);
     return {
       entries: merged.entries,
       legacyDocuments: combined.documents,
-      changed: merged.changedLocal || combined.changedLocal
+      changed: changes.rows.length + legacyChanges.rows.length > 0,
+      summary: {
+        added: changes.added,
+        updated: changes.updated,
+        conflicts: merged.conflicts,
+        legacyAdded: legacyChanges.added,
+        legacyUpdated: legacyChanges.updated
+      }
     };
   }
 

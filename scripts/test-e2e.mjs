@@ -1933,6 +1933,22 @@ try {
   await peerPage.goto(`${BASE}#/capture`, { waitUntil: 'networkidle' });
   await peerPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   await desktopPage.evaluate(() => { window.__tabMarker = 'still-the-same-tab'; });
+  for (const tab of [desktopPage, peerPage]) {
+    await tab.evaluate(() => {
+      window.__reads = { all: 0, single: 0 };
+      const store = IDBObjectStore.prototype;
+      const { getAll, get } = store;
+      store.getAll = function (...args) {
+        if (this.name === 'entries' || this.name === 'legacyDocuments') window.__reads.all++;
+        return getAll.apply(this, args);
+      };
+      store.get = function (...args) {
+        if (this.name === 'entries') window.__reads.single++;
+        return get.apply(this, args);
+      };
+      window.__restoreReads = () => Object.assign(store, { getAll, get });
+    });
+  }
   await peerPage.locator('#items-input').fill('另一个标签页刚写下的');
   await peerPage.locator('.composer-card button[type="submit"]').click();
   await toast(peerPage, '已保存在本机');
@@ -1940,10 +1956,18 @@ try {
   await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
   await desktopPage.locator('.timeline-item').filter({ hasText: '另一个标签页刚写下的' }).waitFor();
   assert.equal(await desktopPage.evaluate(() => window.__tabMarker), 'still-the-same-tab');
+  assert.equal(await peerPage.evaluate(() => window.__reads.all), 0, '首次保存应复用初始化快照');
+  assert.deepEqual(await desktopPage.evaluate(() => window.__reads), { all: 0, single: 1 });
+  // Simulate a missed update. Neither tab can safely patch its old snapshot.
+  await peerPage.evaluate(() => localStorage.setItem('lifelog.lastEntryWrite', crypto.randomUUID()));
   await peerPage.locator('#items-input').fill('第二个标签页接着写的');
   await peerPage.locator('.composer-card button[type="submit"]').click();
   await toast(peerPage, '已保存在本机');
   await desktopPage.locator('.timeline-item').filter({ hasText: '第二个标签页接着写的' }).waitFor();
+  assert.equal(await peerPage.evaluate(() => window.__reads.all), 1);
+  assert.equal(await desktopPage.evaluate(() => window.__reads.all), 2);
+  await desktopPage.evaluate(() => { window.__restoreReads(); });
+  pass('首次保存不重读全库，另一页只读一条；缺少中间版本时自动重新加载');
   assert.match(desktopPage.url(), /#\/today\/\d{4}-\d{2}-\d{2}$/);
   await peerPage.close();
   pass('一个标签页保存后，另一个无需刷新即可看到；两个标签页先后写入的记录都保留');
