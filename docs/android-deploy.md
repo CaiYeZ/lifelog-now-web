@@ -13,7 +13,7 @@
 1. 在项目目录运行 `npm run build`。
 2. 构建结果全部生成到 `site/`：`index.html`、`app.js`、`chunk-jszip.min.js`、`styles.css`、`service-worker.js`、`manifest.webmanifest`、`favicon.svg` 和三个图标，共 10 个文件，没有子文件夹。
 3. 把源码更改提交到 `main` 并推送到 GitHub。推送 `main` 会自动触发工作流：安装依赖 → 构建 → 上传 `site` → 部署 GitHub Pages。
-4. 等 1～3 分钟刷新线上地址。Service Worker 会先取最新页面，再替换本机缓存；你的 IndexedDB 记录不变，不需要重新连接 Google Drive。
+4. 等 1～3 分钟，联网打开线上地址，让浏览器下载并校验新版。关闭所有旧标签页和应用窗口后再打开即可使用已安装的新版。IndexedDB 记录不变。
 
 当前工作目录已运行一次 `npm run hooks:install` 启用推送钩子；重新克隆仓库后也要再运行一次：
 
@@ -36,7 +36,7 @@ npm run hooks:install
 
 ## 常见情况
 
-- **刚更新后看到旧界面**：等 Pages 工作流结束，再刷新一次；仍不行按 `Ctrl+F5`。不要清除站点数据，否则会删掉尚未同步的本机记录。
+- **刚更新后看到旧界面**：等 Pages 工作流结束，联网刷新以检查更新，待下载完成后关闭所有旧窗口再打开。不要清除站点数据，否则会删掉尚未同步的本机记录。
 - **打开是 404**：确认工作流最近一次部署成功，等待 Pages 发布，网址末尾带 `/`。
 - **手机 Chrome 没有“安装应用”**：确认是 `https://` 开头的地址并刷新；可选“添加到主屏幕”。不要在微信内置浏览器里打开。
 - **GitHub Pages 打不开或太慢**：可把 `site/` 的 10 个文件手动部署到 Cloudflare Pages 的 Direct Upload 或 Netlify Drop；换域名后需要把新来源加入 Google OAuth 的已授权 JavaScript 来源。

@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import JSZip from 'jszip';
+import { testShellUpdate } from './test-shell-update.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Always use a dedicated port so a developer preview left running on 4173
@@ -2551,7 +2552,7 @@ try {
       if (!String(url).includes('/upload/')) return Response.json({ files: [] });
       if (window.expireNext) return Response.json({ error: { message: 'expired' } }, { status: 401 });
       window.uploadBody = init.body;
-      await new Promise(resolve => { window.finishUpload = resolve; });
+      if (!window.releaseUploads) await new Promise(resolve => { window.finishUpload = resolve; });
       return Response.json({ id: 'snapshot' });
     };
   });
@@ -2626,7 +2627,9 @@ try {
   await connect();
   await syncTab.evaluate(() => window.grant());
   await syncTab.waitForFunction(() => Boolean(window.finishUpload));
-  await syncTab.evaluate(() => window.finishUpload());
+  // The reconnect timer can start a background pull before the next manual sync.
+  // Only the previous uploads are test barriers; let later uploads finish normally.
+  await syncTab.evaluate(() => { window.releaseUploads = true; window.finishUpload(); });
   await syncNow.waitFor();
   await syncTab.waitForFunction(() => !localStorage.getItem('lifelog.dirty.v1'));
   pass('延迟授权失效，新客户端连接后正常同步');
@@ -2697,6 +2700,8 @@ try {
   await syncContext.close();
   pass('上传遇到 401 清除失效凭据、提示重新连接并保留待同步计数');
 
+  await testShellUpdate(browser, ROOT, RESULTS);
+  pass('双版本更新遇到 503、404、HTML 或旧脚本时保留整套旧版，新版就绪后离线重开并导出记录，草稿保留');
   assert.deepEqual(errors, [], `浏览器出现错误：\n${errors.join('\n')}`);
   pass('全程没有控制台错误或未捕获异常');
   console.log(`\nE2E 通过：${passes.length} 个检查组`);

@@ -1,6 +1,11 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+
+let shellDir: string;
 
 export default defineConfig({
   base: './',
@@ -12,6 +17,12 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      name: 'lifelog-shell-directory',
+      configResolved(config) {
+        shellDir = resolve(config.root, config.build.outDir);
+      }
+    },
     VitePWA({
       registerType: 'autoUpdate',
       // Registered explicitly in src/main.tsx. This removes the generated
@@ -21,6 +32,14 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'service-worker.js',
       injectManifest: {
+        manifestTransforms: [entries => ({
+          manifest: entries.map(entry => ({
+            ...entry,
+            integrity: 'sha256-' + createHash('sha256')
+              .update(readFileSync(resolve(shellDir, entry.url))).digest('base64')
+          })),
+          warnings: []
+        })],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}']
       },
       manifest: {

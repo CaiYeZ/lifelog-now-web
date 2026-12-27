@@ -12,13 +12,14 @@ function worker() {
   };
   const fetch = vi.fn(async () => new Response('online'));
   const listeners = new Map<string, (event: unknown) => void>();
+  const integrity = 'sha256-' + 'A'.repeat(43) + '=';
   runInNewContext(source, {
     URL, Request, Response, fetch,
     caches: { open: async () => cache },
     __LIFELOG_BUILD_ID__: 'test',
     self: {
       registration: { scope },
-      __WB_MANIFEST: [{ url: 'index.html' }, { url: 'app.js' }],
+      __WB_MANIFEST: [{ url: 'index.html', integrity }, { url: 'app.js', integrity }],
       addEventListener: (name: string, fn: (event: unknown) => void) => listeners.set(name, fn)
     }
   });
@@ -34,20 +35,31 @@ function worker() {
 }
 
 describe('offline shell', () => {
-  it('serves cached HTML on transient errors and preserves the bundle on host fallback', async () => {
+  it('pins HTML and scripts to the installed build without network refresh', async () => {
     const { fetch, request, cache } = worker();
-    fetch.mockResolvedValueOnce(new Response('down', { status: 503 }));
     expect(await (await request(''))?.text()).toBe('cached');
-    fetch.mockResolvedValueOnce(new Response('<html>', { headers: { 'Content-Type': 'text/html' } }));
     expect(await (await request('app.js', 'cors'))?.text()).toBe('cached');
+    expect(fetch).not.toHaveBeenCalled();
     expect(cache.put).not.toHaveBeenCalled();
   });
 
   it('uses the online response when updating the cache fails', async () => {
-    const { request, cache } = worker();
+    const { request, cache, fetch } = worker();
+    cache.match.mockRejectedValue(new Error('missing'));
     cache.put.mockRejectedValue(new Error('quota'));
     expect(await (await request('index.html'))?.text()).toBe('online');
     expect(await (await request('app.js', 'cors'))?.text()).toBe('online');
+    expect(fetch).toHaveBeenCalledWith(expect.objectContaining({ integrity: expect.stringMatching(/^sha256-/) }));
+  });
+
+  it('never repairs an evicted script with fallback HTML or another build', async () => {
+    const { request, cache, fetch } = worker();
+    cache.match.mockRejectedValue(new Error('missing'));
+    fetch.mockResolvedValueOnce(new Response('<html>', { headers: { 'Content-Type': 'text/html' } }));
+    fetch.mockRejectedValueOnce(new TypeError('integrity mismatch'));
+    expect((await request('app.js', 'cors'))?.type).toBe('error');
+    expect((await request('app.js', 'cors'))?.type).toBe('error');
+    expect(cache.put).not.toHaveBeenCalled();
   });
 
   it('leaves unrelated URLs and parameterized assets alone', () => {

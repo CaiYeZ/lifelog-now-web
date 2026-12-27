@@ -2,7 +2,7 @@
 /*
  * Lifelog's offline worker.
  *
- * Stable HTML, JS and CSS names require a network refresh while online.
+ * Pin stable URLs to the active build until all of its windows close.
  * Only the app shell is cached. Other paths on the host pass through.
  * `self.__WB_MANIFEST` is injected at build time by vite-plugin-pwa.
  */
@@ -11,39 +11,37 @@ const cachePrefix = `lifelog-shell-${encodeURIComponent(scope)}:`;
 const CACHE_NAME = cachePrefix + __LIFELOG_BUILD_ID__;
 const indexUrl = new URL('index.html', scope).href;
 const rootUrl = new URL('./', scope).href;
-const shellFiles = [
-  ...new Map(
-    self.__WB_MANIFEST.map((entry) => [new URL(entry.url, scope).href, entry])
-  ).values()
-];
+// The PWA plugin can append duplicate icon/manifest entries without integrity.
+const shell = new Map();
+for (const entry of self.__WB_MANIFEST) {
+  const key = new URL(entry.url, scope).href;
+  if (entry.integrity || !shell.has(key)) shell.set(key, entry.integrity);
+}
 
-function isUnexpectedHtml(url, response) {
-  return url !== indexUrl && url !== rootUrl &&
-    response.headers.get('Content-Type')?.includes('text/html');
+async function fetchAsset(key) {
+  const integrity = shell.get(key);
+  if (!integrity) throw new Error('Missing shell integrity: ' + key);
+  const response = await fetch(new Request(key, { cache: 'no-store', integrity }));
+  if (response.status !== 200 ||
+      (key !== indexUrl && response.headers.get('Content-Type')?.includes('text/html'))) {
+    throw new Error('Invalid shell asset: ' + key);
+  }
+  return response;
 }
 
 async function cacheShell() {
-  const cache = await caches.open(CACHE_NAME);
-  await Promise.all(
-    shellFiles.map(async (entry) => {
-      const url = new URL(entry.url, scope).href;
-      const response = await fetch(new Request(url, { cache: 'no-store' }));
-      if (response.status !== 200 || isUnexpectedHtml(url, response)) {
-        throw new Error(`Lifelog shell asset failed: ${entry.url}`);
-      }
-      await cache.put(url, response);
-    })
-  );
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const assets = await Promise.all([...shell.keys()].map(async key => [key, await fetchAsset(key)]));
+    await Promise.all(assets.map(([key, response]) => cache.put(key, response)));
+  } catch (error) {
+    await caches.delete(CACHE_NAME);
+    throw error;
+  }
 }
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    (async () => {
-      await cacheShell();
-      await self.skipWaiting();
-    })()
-  );
-});
+// Let the browser wait for the previous build's clients, including lazy imports.
+self.addEventListener('install', event => event.waitUntil(cacheShell()));
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -64,33 +62,18 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-const shellUrls = new Set(shellFiles.map(entry => new URL(entry.url, scope).href));
-
-async function handleShell(request, key, refresh) {
-  // Cache failures must never turn a successful network response into an outage.
+async function handleShell(request, key) {
   const cache = await caches.open(CACHE_NAME).catch(() => null);
-  const cached = () => cache?.match(key, { ignoreVary: true }).catch(() => undefined);
-  if (!refresh) {
-    const hit = await cached();
-    if (hit) return hit;
-  }
-  let response;
+  const hit = await cache?.match(key, { ignoreVary: true }).catch(() => undefined);
+  if (hit) return hit;
   try {
-    response = await fetch(request, { cache: 'no-store' });
-  } catch {
-    // Offline or a failed connection. Fall back to the last usable build.
-  }
-  const htmlInsteadOfAsset = response?.status === 200 && isUnexpectedHtml(key, response);
-  if (response?.status === 200 && !htmlInsteadOfAsset) {
+    // An evicted entry may only be repaired with bytes from this same build.
+    const response = await fetchAsset(key);
     if (cache) await cache.put(key, response.clone()).catch(() => undefined);
     return response;
+  } catch {
+    // Offline, missing, or the server has already switched builds.
   }
-  if (!response || htmlInsteadOfAsset || response.status >= 500 ||
-      [404, 408, 429].includes(response.status)) {
-    const hit = await cached();
-    if (hit) return hit;
-  }
-  if (response) return response;
   if (request.mode === 'navigate') {
     return new Response(
       '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>此刻 · 离线</title><body style="font-family:serif;padding:3rem;background:#f3eee4;color:#2c2a24"><h1>此刻暂时离线</h1><p>本机记录仍然安全。请联网后再打开一次，让页面完成首次安装。</p></body></html>',
@@ -108,10 +91,10 @@ self.addEventListener('fetch', (event) => {
   url.search = '';
   if (request.mode === 'navigate') {
     if (url.href === rootUrl || url.href === indexUrl) {
-      event.respondWith(handleShell(request, indexUrl, true));
+      event.respondWith(handleShell(request, indexUrl));
     }
     return;
   }
-  if (request.url !== url.href || url.href === indexUrl || !shellUrls.has(url.href)) return;
-  event.respondWith(handleShell(request, url.href, /\.(js|css)$/.test(url.pathname)));
+  if (request.url !== url.href || url.href === indexUrl || !shell.has(url.href)) return;
+  event.respondWith(handleShell(request, url.href));
 });
