@@ -904,7 +904,6 @@ try {
       tableLight: getComputedStyle(document.body).backgroundImage,
       dayNavBottom: document.querySelector('.today-paper .agenda-day-nav').getBoundingClientRect().bottom,
       timelineTop: document.querySelector('.today-paper .timeline').getBoundingClientRect().top,
-      titleFontSize: parseFloat(getComputedStyle(document.querySelector('.today-view h1')).fontSize),
       timeFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-row-time')).fontSize),
       periodFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-period')).fontSize)
     };
@@ -918,7 +917,6 @@ try {
   assert.notEqual(agendaOverview.paperShadow, 'none', '今日纸页应有柔和纸页阴影');
   assert.equal(agendaOverview.tableLight, 'none', '简约风使用干净的纯色背景');
   assert.ok(agendaOverview.dayNavBottom < agendaOverview.timelineTop, '今日页应回到单列：日期页头在上，日程在下');
-  assert.ok(Math.abs(agendaOverview.titleFontSize - 30) < 0.1, `今日页标题应为 30px：${agendaOverview.titleFontSize}`);
   assert.ok(Math.abs(agendaOverview.timeFontSize - 22) < 0.1, `今日记录的时刻应为预览的 22px：${agendaOverview.timeFontSize}`);
   assert.ok(Math.abs(agendaOverview.periodFontSize - 17) < 0.1, `时段标题应为预览的 17px：${agendaOverview.periodFontSize}`);
   const todayTypeScale = await desktopPage.evaluate(() => {
@@ -1015,7 +1013,6 @@ try {
   const compactTodayType = await desktopPage.evaluate(() => {
     const size = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
     return {
-      title: size('.today-view h1'),
       dayNumber: size('.today-paper .agenda-day-number'),
       month: size('.today-paper .agenda-year-month'),
       weekday: size('.today-paper .agenda-date-copy h2'),
@@ -1026,7 +1023,6 @@ try {
     };
   });
   assert.deepEqual(compactTodayType, {
-    title: 26,
     dayNumber: 58,
     month: 12,
     weekday: 18,
@@ -2107,6 +2103,7 @@ try {
       const heading = h1.closest('.view-heading');
       const view = h1.closest('.single-view, .capture-view');
       const paragraph = heading?.querySelector('p') ?? null;
+      const style = getComputedStyle(h1);
       const rect = h1.getBoundingClientRect();
       const paragraphRect = paragraph?.getBoundingClientRect();
       return {
@@ -2115,12 +2112,19 @@ try {
         width: rect.width,
         height: rect.height,
         containerWidth: view?.getBoundingClientRect().width ?? null,
-        fontSize: parseFloat(getComputedStyle(h1).fontSize),
+        fontSize: parseFloat(style.fontSize),
+        fontFamily: style.fontFamily,
+        fontWeight: style.fontWeight,
+        lineHeight: style.lineHeight,
+        letterSpacing: style.letterSpacing,
+        color: style.color,
+        marginTop: style.marginTop,
         paragraphLeft: paragraphRect?.left ?? null,
         paragraphTop: paragraphRect?.top ?? null
       };
     });
   };
+  const sharedHeadingTypography = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'color', 'marginTop'];
   const captureHeading = await readHeading('落笔', '此刻，写下来。');
   for (const [label, headingText] of [
     ['重读', '重读，是另一半。'],
@@ -2130,15 +2134,20 @@ try {
     assert.ok(Math.abs(heading.left - captureHeading.left) < 0.6, `${label}标题左边线应与落笔对齐：${JSON.stringify({ heading, captureHeading })}`);
     assert.ok(Math.abs(heading.top - captureHeading.top) < 0.6, `${label}标题顶部应与落笔对齐：${JSON.stringify({ heading, captureHeading })}`);
     assert.ok(Math.abs(heading.fontSize - captureHeading.fontSize) < 0.1, `${label}标题字号应与落笔一致：${JSON.stringify({ heading, captureHeading })}`);
+    for (const property of sharedHeadingTypography) {
+      assert.equal(heading[property], captureHeading[property], `${label}标题样式 ${property} 应与落笔一致`);
+    }
     assert.ok(heading.paragraphLeft !== null && Math.abs(heading.paragraphLeft - heading.left) < 0.6, `${label}说明应与标题左对齐`);
     assert.ok(heading.paragraphTop !== null && heading.paragraphTop >= heading.top + heading.height, `${label}说明应排在标题下方`);
   }
   assert.equal(await desktopPage.locator('.view-heading h1').innerText(), '让它一直在你手里。');
 
-  await desktopPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
-  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
-  const compactTodayHeading = await desktopPage.locator('.today-view .view-heading h1').evaluate((title) => ({
-    fontSize: parseFloat(getComputedStyle(title).fontSize),
+  const todayHeading = await readHeading('今日', '一天，就是一页。');
+  for (const property of sharedHeadingTypography) {
+    assert.equal(todayHeading[property], captureHeading[property], `今日标题样式 ${property} 应与落笔一致`);
+  }
+  assert.ok(Math.abs(todayHeading.left - captureHeading.left) < 0.6, `今日标题左边线应与其他页面一致：${JSON.stringify({ todayHeading, captureHeading })}`);
+  const todayHeadingMeta = await desktopPage.locator('.today-view .view-heading h1').evaluate((title) => ({
     hasEyebrow: Boolean(title.closest('.view-heading').querySelector('.eyebrow')),
     eyebrowText: title.closest('.view-heading').querySelector('.eyebrow')?.textContent?.trim() ?? '',
     eyebrowDisplay: title.closest('.view-heading').querySelector('.eyebrow')
@@ -2146,11 +2155,10 @@ try {
       : 'none',
     hasDescription: Boolean(title.closest('.view-heading').querySelector('p'))
   }));
-  assert.ok(Math.abs(compactTodayHeading.fontSize - 30) < 0.1, `今日页标题应为 30px：${JSON.stringify(compactTodayHeading)}`);
-  assert.equal(compactTodayHeading.hasEyebrow, true, '今日页应恢复英文眉题');
-  assert.equal(compactTodayHeading.eyebrowText, 'ONE DAY, ONE PAGE');
-  assert.notEqual(compactTodayHeading.eyebrowDisplay, 'none');
-  assert.equal(compactTodayHeading.hasDescription, false, '今日页使用单行标题，说明收进页面信息里，不和日期重复');
+  assert.equal(todayHeadingMeta.hasEyebrow, true, '今日页应恢复英文眉题');
+  assert.equal(todayHeadingMeta.eyebrowText, 'ONE DAY, ONE PAGE');
+  assert.notEqual(todayHeadingMeta.eyebrowDisplay, 'none');
+  assert.equal(todayHeadingMeta.hasDescription, false, '今日页使用单行标题，说明收进页面信息里，不和日期重复');
   const revertedToday = await desktopPage.evaluate(() => ({
     items: document.querySelectorAll('.today-paper .timeline-item').length,
     peeks: document.querySelectorAll('.today-paper .timeline-peek').length,
@@ -2213,7 +2221,7 @@ try {
   assert.equal(await currentSyncDevice.getAttribute('title'), 'local-device');
   await desktopPage.screenshot({ path: path.join(RESULTS, 'desktop-sync-meta.png'), fullPage: false });
 
-  pass('落笔、重读、设置标题同字号同边线，今日页采用 30px 标题、英文眉题和简约日程；重读保留原月卡高度；设置页显示上次同步时间、本机与远端同步设备');
+  pass('落笔、重读、设置、今日四页标题采用同一套衬线字号、字重、行高与边线，今日保留英文眉题和简约日程；重读保留原月卡高度；设置页显示上次同步时间、本机与远端同步设备');
 
   const settingsPaint = await desktopPage.evaluate(() => {
     const pick = (selector) => {
@@ -2358,8 +2366,28 @@ try {
   assert.equal(settingsNarrow.title.fontSize, 18);
   assert.equal(settingsNarrow.input.fontSize, 13);
   assert.ok(settingsNarrow.jumpHeight >= 44, `手机设置分区按钮保持 44px 触控高度：${settingsNarrow.jumpHeight}`);
+
+  const readNarrowPageTitle = () => desktopPage.locator('.view-heading h1').evaluate((h1) => {
+    const style = getComputedStyle(h1);
+    return {
+      fontFamily: style.fontFamily,
+      fontSize: parseFloat(style.fontSize),
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      letterSpacing: style.letterSpacing,
+      color: style.color,
+      marginTop: style.marginTop
+    };
+  });
+  const narrowSettingsHeading = await readNarrowPageTitle();
+  await desktopPage.locator('.mobile-nav-item').filter({ hasText: '今日' }).click();
+  await desktopPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  await desktopPage.waitForTimeout(150);
+  const narrowTodayHeading = await readNarrowPageTitle();
+  assert.deepEqual(narrowTodayHeading, narrowSettingsHeading, '手机端今日页标题样式应与其他页面一致');
+
   await desktopPage.setViewportSize({ width: 1440, height: 1000 });
-  pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px');
+  pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px；手机端今日页标题与其他页面一致');
 
   assert.deepEqual(errors, [], `浏览器出现错误：\n${errors.join('\n')}`);
   pass('全程没有控制台错误或未捕获异常');

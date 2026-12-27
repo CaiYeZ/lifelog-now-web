@@ -1484,39 +1484,32 @@ kbd {
 }
 
 .empty-day {
-  padding: 47px 27px 43px;
-  border-style: dashed;
-  box-shadow: none;
+  padding: clamp(36px, 6vw, 56px) 12px;
+  font-family: var(--font-ui);
   text-align: center;
 }
 
-.empty-day-illustration {
-  display: grid;
-  width: 66px;
-  height: 66px;
+.empty-day > svg {
+  display: block;
   margin: 0 auto 14px;
-  place-items: center;
-  border: 1px solid rgba(169, 72, 47, 0.13);
-  border-radius: 50% 50% 50% 17%;
-  color: #ad775c;
-  background: linear-gradient(145deg, #faeee1, #f3e7d3);
-  transform: rotate(-7deg);
+  color: var(--terracotta);
 }
 
 .empty-day h3 {
   margin: 0 0 6px;
-  font-family: var(--font-serif);
-  font-size: 18px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .empty-day p {
-  max-width: 300px;
+  max-width: 400px;
   margin: 0 auto;
   color: var(--muted);
-  font-family: var(--font-serif);
-  font-size: 12px;
-  line-height: 1.85;
+  font-size: 13px;
+  line-height: 1.8;
+  text-wrap: balance;
 }
 
 .today-paper {
@@ -6473,13 +6466,6 @@ body {
   box-shadow: none;
 }
 
-.empty-day-illustration {
-  border-radius: 50%;
-  color: var(--terracotta);
-  background: var(--paper);
-  transform: none;
-}
-
 .timeline-rail::before {
   background: var(--line-strong);
 }
@@ -7423,12 +7409,6 @@ body {
   box-shadow: var(--shadow-sm);
 }
 
-.empty-day-illustration {
-  border: 1px solid rgba(155, 62, 40, 0.18);
-  background: linear-gradient(145deg, #fbf0dc, #edddc2);
-  box-shadow: 0 3px 7px rgba(94, 63, 27, 0.07);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .primary-button:hover:not(:disabled),
   .primary-button:active:not(:disabled),
@@ -7651,13 +7631,6 @@ body {
   margin-bottom: 5px;
 }
 
-.today-view .view-heading h1 {
-  margin: 0;
-  font-size: 26px;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-}
-
 .today-view .view-heading > .soft-button {
   flex: 0 0 auto;
   margin: 0 0 0 auto;
@@ -7737,10 +7710,6 @@ body {
 @media (max-width: 660px) {
   .today-view .view-heading {
     gap: 10px;
-  }
-
-  .today-view .view-heading h1 {
-    font-size: 24px;
   }
 
   .today-paper .agenda-period {
@@ -7874,15 +7843,7 @@ body {
   display: none;
 }
 
-.today-view .view-heading h1 {
-  margin: 0;
-  color: var(--ink);
-  font-family: var(--font-ui);
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-}
+/* The page title deliberately inherits the shared .view-heading h1 typography. */
 
 .today-view .view-heading > .soft-button {
   flex: 0 0 auto;
@@ -8365,10 +8326,6 @@ body {
 @media (max-width: 900px) {
   .today-view .view-heading {
     gap: 10px;
-  }
-
-  .today-view .view-heading h1 {
-    font-size: 26px;
   }
 
   .today-paper {
