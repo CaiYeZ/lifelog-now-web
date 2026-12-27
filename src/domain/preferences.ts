@@ -20,7 +20,7 @@ export const PREFERENCE_KEYS = {
 } as const;
 
 export const PREFERENCES_CHANGED_EVENT = 'lifelog-preferences-changed';
-type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>;
+type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function cleanPlatforms(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -79,11 +79,34 @@ export function sanitizePreferences(value: unknown): PortablePreferences | null 
 }
 
 function writePreferences(preferences: PortablePreferences, store: PreferenceStorage): void {
-  store.setItem(PREFERENCE_KEYS.quickItems, JSON.stringify(preferences.quickItems));
-  store.setItem(PREFERENCE_KEYS.commonLinks, JSON.stringify(preferences.commonLinks));
-  store.setItem(PREFERENCE_KEYS.captureTimelineOrder, preferences.captureTimelineOrder);
-  store.setItem(PREFERENCE_KEYS.backgroundKind, preferences.backgroundKind);
-  store.setItem(PREFERENCE_KEYS.customShoppingPlatforms, JSON.stringify(preferences.customShoppingPlatforms));
+  const values: [string, string][] = [
+    [PREFERENCE_KEYS.quickItems, JSON.stringify(preferences.quickItems)],
+    [PREFERENCE_KEYS.commonLinks, JSON.stringify(preferences.commonLinks)],
+    [PREFERENCE_KEYS.captureTimelineOrder, preferences.captureTimelineOrder],
+    [PREFERENCE_KEYS.backgroundKind, preferences.backgroundKind],
+    [PREFERENCE_KEYS.customShoppingPlatforms, JSON.stringify(preferences.customShoppingPlatforms)]
+  ];
+  const written: { key: string; before: string | null; value: string }[] = [];
+  try {
+    for (const [key, value] of values) {
+      const before = store.getItem(key);
+      if (before === value) continue;
+      store.setItem(key, value);
+      written.push({ key, before, value });
+    }
+  } catch (error) {
+    // localStorage has no transactions. Leave later changes from other tabs alone.
+    for (const { key, before, value } of written.reverse()) {
+      try {
+        if (store.getItem(key) !== value) continue;
+        if (before === null) store.removeItem(key);
+        else store.setItem(key, before);
+      } catch {
+        // Storage may still be unavailable. Continue restoring the other keys.
+      }
+    }
+    throw error;
+  }
 }
 
 export function writePortablePreferences(

@@ -662,8 +662,12 @@ export function useLifeLog() {
       }
       const backup = parseBackupFile(value);
       const merged = await mergeIncoming(backup.entries, backup.legacyDocuments);
-      const preferenceResult = applyImportedPreferences(backup.preferences);
-      return { ...merged, ...preferenceResult };
+      // The IndexedDB transaction is already committed, even if localStorage fails.
+      try {
+        return { ...merged, ...applyImportedPreferences(backup.preferences), preferencesFailed: false };
+      } catch {
+        return { ...merged, quickItemsAdded: 0, commonLinksAdded: 0, preferencesFailed: true };
+      }
     },
     [mergeIncoming]
   );

@@ -202,6 +202,10 @@ export function SettingsView({
     try {
       if (file.size > 50 * 1024 * 1024) throw new Error('备份文件超过 50 MB，请确认选择了正确的文件。');
       const result = await api.importBackupText(await file.text());
+      if (result.preferencesFailed) {
+        showToast('记录与原稿已合并，偏好未完整恢复。请检查本机存储空间后重新导入同一份备份。', 'error');
+        return;
+      }
       showToast(
         `备份已合并：新增 ${result.added} 条，更新 ${result.updated} 条${result.conflicts ? `，保留 ${result.conflicts} 处并行修改` : ''}${result.legacyAdded || result.legacyUpdated ? `；历史原稿新增 ${result.legacyAdded}、更新 ${result.legacyUpdated} 份` : ''}${result.quickItemsAdded || result.commonLinksAdded ? `；偏好恢复常写 ${result.quickItemsAdded} 项、常用链接 ${result.commonLinksAdded} 个` : ''}。`
       );

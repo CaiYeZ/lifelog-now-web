@@ -12,11 +12,34 @@ function memoryStorage() {
   return {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
     data
   };
 }
 
 describe('portable preferences', () => {
+  it('rolls back only its own preference writes after a late failure', () => {
+    const storage = memoryStorage();
+    storage.setItem(PREFERENCE_KEYS.quickItems, '["原有"]');
+    storage.setItem(PREFERENCE_KEYS.captureTimelineOrder, 'newest');
+    const write = storage.setItem;
+    storage.setItem = (key, value) => {
+      if (key === PREFERENCE_KEYS.customShoppingPlatforms) {
+        write(PREFERENCE_KEYS.quickItems, '["另一页新增"]');
+        throw new Error('quota');
+      }
+      write(key, value);
+    };
+    expect(() => applyImportedPreferences({
+      quickItems: ['导入'], commonLinks: [], captureTimelineOrder: 'oldest',
+      backgroundKind: 'waiting', customShoppingPlatforms: ['平台']
+    }, storage)).toThrow('quota');
+    expect(storage.getItem(PREFERENCE_KEYS.quickItems)).toBe('["另一页新增"]');
+    expect(storage.getItem(PREFERENCE_KEYS.captureTimelineOrder)).toBe('newest');
+    expect(storage.getItem(PREFERENCE_KEYS.commonLinks)).toBeNull();
+    expect(storage.getItem(PREFERENCE_KEYS.backgroundKind)).toBeNull();
+  });
+
   it('reads saved quick items, links, order, kind and platforms', () => {
     const storage = memoryStorage();
     storage.setItem(PREFERENCE_KEYS.quickItems, JSON.stringify(['洗漱']));

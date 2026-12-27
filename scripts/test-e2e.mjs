@@ -2606,6 +2606,51 @@ try {
   await noLocks.close();
   pass('无 Web Locks 时复制页独立续写，两页争用同一草稿只保存一次');
 
+  const preferencePage = await browser.newPage();
+  watch(preferencePage, 'preference-recovery');
+  await preferencePage.goto(BASE + '#/settings');
+  const time = Date.UTC(2025, 0, 2, 12);
+  const payload = {
+    app: 'lifelog-now', schema: 1, exportedAt: time,
+    entries: [{ id: 'preference-check', createdAt: time, updatedAt: time, observedAt: time,
+      offsetMinutes: 0, dayKey: '2025-01-02', mode: 'cutoff', updatedBy: 'mock',
+      items: ['模拟恢复'], note: '', background: null, location: null, deletedAt: null, rev: 1, history: [] }],
+    preferences: { quickItems: ['备份常写'], commonLinks: [], captureTimelineOrder: 'oldest',
+      backgroundKind: 'waiting', customShoppingPlatforms: ['备份平台'] }
+  };
+  const importPrefs = () => preferencePage.locator('input[type="file"]').first().setInputFiles({
+    name: 'preferences.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload))
+  });
+  await preferencePage.evaluate(() => {
+    localStorage.setItem('lifelog.quickItems.v1', '["本机常写"]');
+    localStorage.setItem('lifelog.captureTimelineOrder.v1', 'newest');
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'lifelog.shoppingPlatforms.v1') throw new DOMException('quota', 'QuotaExceededError');
+      write.call(this, key, value);
+    };
+  });
+  const prefsState = () => preferencePage.evaluate(() =>
+    ['quickItems', 'captureTimelineOrder', 'lastBackgroundKind', 'shoppingPlatforms', 'pendingSaves']
+      .map(key => localStorage.getItem('lifelog.' + key + '.v1')));
+  await importPrefs();
+  await toast(preferencePage, '记录与原稿已合并，偏好未完整恢复');
+  assert.deepEqual(await prefsState(), ['["本机常写"]', 'newest', null, null, '1']);
+  await preferencePage.reload();
+  await importPrefs();
+  await toast(preferencePage, '新增 0 条，更新 0 条；偏好恢复常写 1 项');
+  const restored = ['["本机常写","备份常写"]', 'oldest', 'waiting', '["备份平台"]', '1'];
+  assert.deepEqual(await prefsState(), restored);
+  await preferencePage.reload();
+  await importPrefs();
+  await toast(preferencePage, '新增 0 条，更新 0 条。');
+  assert.deepEqual(await prefsState(), restored);
+  await preferencePage.goto(BASE + '#/today/2025-01-02');
+  await preferencePage.locator('.timeline-item').filter({ hasText: '模拟恢复' }).waitFor();
+  assert.equal(await preferencePage.locator('.timeline-item').count(), 1);
+  await preferencePage.close();
+  pass('偏好写入失败时保留已合并记录并回退偏好，重试不重复记录或待同步计数');
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
