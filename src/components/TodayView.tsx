@@ -1,4 +1,3 @@
-import { Footprints } from 'lucide-react';
 import { DayPanel } from './DayPanel';
 import type { LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
@@ -30,16 +29,14 @@ export function TodayView({
           <h1>一天，就是一页。</h1>
         </div>
         <p>这一天的小事，按时间一件件排在这里。点开记录，重读当时的旁白。</p>
-        <button type="button" className="soft-button small" onClick={onOpenReview}>
-          <Footprints size={14} /> 查看今年足迹
-        </button>
       </header>
-      <div className="today-paper paper-card">
+      <div className="today-paper">
         <DayPanel
           api={api}
           dayKey={dayKey}
           todayKey={todayKey}
           onDayChange={onDayChange}
+          onOpenReview={onOpenReview}
           showToast={showToast}
           focusEntryId={focusEntryId}
           highlightQuery={highlightQuery}

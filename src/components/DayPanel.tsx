@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Feather,
+  Footprints,
   Headphones,
   History,
   Hourglass,
@@ -141,6 +142,7 @@ export function DayPanel({
   dayKey,
   todayKey,
   onDayChange,
+  onOpenReview,
   showToast,
   focusEntryId,
   highlightQuery = '',
@@ -150,6 +152,7 @@ export function DayPanel({
   dayKey: string;
   todayKey: string;
   onDayChange: (key: string) => void;
+  onOpenReview: () => void;
   showToast: (message: string, tone?: ToastTone) => void;
   focusEntryId?: string;
   highlightQuery?: string;
@@ -343,6 +346,8 @@ export function DayPanel({
               <div className="agenda-date-copy">
                 <span className="agenda-year-month">{Number(agendaYear)}年{Number(agendaMonth)}月</span>
                 <h2>{agendaWeekday}</h2>
+              </div>
+              <div className="agenda-date-meta">
                 <span className="agenda-date-count">
                   {relativeDayLabel(dayKey, todayKey)} · {dayEntries.length} 条记录
                 </span>
@@ -369,6 +374,10 @@ export function DayPanel({
               </div>
             </div>
             <div className="day-nav-actions">
+              <button type="button" className="agenda-review" onClick={onOpenReview}>
+                <Footprints size={13} aria-hidden="true" />
+                <span>查看今年足迹</span>
+              </button>
               <button
                 type="button"
                 className="round-icon-button subtle"
@@ -462,7 +471,7 @@ export function DayPanel({
               <Fragment key={entry.id}>
                 {periodHeading && (
                   <li className="agenda-period" aria-hidden="true">
-                    <span>{periodHeading}</span><small>{periodCounts.get(periodHeading)} 条</small><i />
+                    <span>{periodHeading}</span><small>{periodCounts.get(periodHeading)} 条</small>
                   </li>
                 )}
                 <li className={`timeline-item timeline-${entry.mode} ${agendaMode ? `agenda-item ${agendaOpen ? 'is-open' : ''}` : ''}`}>

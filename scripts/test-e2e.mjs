@@ -292,6 +292,7 @@ try {
   assert.match(await cards.first().innerText(), /希望以后不再漏掉细节/);
   assert.equal(await cards.first().locator('.entry-items li').count(), 2);
   const firstActions = cards.first().locator('.agenda-actions');
+  assert.equal(await firstActions.evaluate(el => getComputedStyle(el).opacity), '1', '触屏展开后直接显示操作');
   assert.equal(await firstActions.getByRole('button', { name: /历史版本/ }).isDisabled(), true);
   assert.equal(await cards.first().locator('.agenda-node').isVisible(), true);
   assert.equal(await cards.first().locator('.location-badge').isVisible(), false);
@@ -908,7 +909,7 @@ try {
   assert.equal(agendaOverview.withTime, agendaOverview.rows);
   assert.equal(agendaOverview.withSummary, agendaOverview.rows);
   assert.equal(await desktopPage.locator('.today-paper-ribbon').count(), 0, '清爽单页日程不再叠放小缎带');
-  assert.notEqual(agendaOverview.paperShadow, 'none', '今日纸页应有柔和纸页阴影');
+  assert.equal(agendaOverview.paperShadow, 'none', '今日纸页只使用细边框');
   assert.equal(agendaOverview.tableLight, 'none', '简约风使用干净的纯色背景');
   assert.ok(agendaOverview.firstPeriodTop - agendaOverview.dayNavBottom >= 16, '日期页头和首个时段标题之间应保留 16px 间距');
   assert.ok(Math.abs(agendaOverview.timeFontSize - 18) < 0.1, `今日记录的时刻应为预览的 18px：${agendaOverview.timeFontSize}`);
@@ -922,7 +923,7 @@ try {
       count: size('.today-paper .agenda-date-count'),
       route: size('.today-paper .agenda-date-route'),
       summary: size('.today-paper .agenda-row-summary'),
-      footButton: size('.today-view .view-heading > .soft-button')
+      footButton: size('.today-paper .day-nav-actions .agenda-review')
     };
   });
   assert.deepEqual(todayTypeScale, {
@@ -955,6 +956,12 @@ try {
   await firstAgendaRow.click();
   assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'true');
   assert.equal(await desktopPage.locator('.agenda-item').first().locator('.entry-note').isVisible(), true);
+  await firstAgendaRow.hover();
+  await desktopPage.waitForTimeout(260);
+  assert.equal(await desktopPage.locator('.agenda-item.is-open .timeline-card').evaluate(
+    card => getComputedStyle(card).backgroundColor
+  ), 'rgb(248, 249, 250)', '悬停时整行显示浅灰底色');
+  await desktopPage.mouse.move(0, 0);
   await desktopPage.waitForTimeout(260);
   const openCardPaint = await desktopPage.locator('.agenda-item.is-open .timeline-card').evaluate((card) => {
     const style = getComputedStyle(card);
@@ -975,8 +982,9 @@ try {
   assert.equal(openCardPaint.borderRightWidth, '0px');
   assert.equal(openCardPaint.borderBottomWidth, '0px');
   assert.equal(openCardPaint.backgroundImage, 'none', '展开行不能叠加旧渐变');
-  assert.equal(openCardPaint.backgroundColor, 'rgb(247, 249, 248)', '展开行应使用浅灰绿底');
-  assert.ok(openCardPaint.boxShadow.includes('inset') && openCardPaint.boxShadow.includes('1px'), '展开行应以 1px 内描边区分于白底');
+  assert.equal(openCardPaint.backgroundColor, 'rgba(0, 0, 0, 0)', '鼠标移开后展开行不保留底色');
+  assert.equal(openCardPaint.boxShadow, 'none', '展开行不应出现切断时间轴的描边或阴影');
+  assert.equal(await desktopPage.locator('.agenda-period i').count(), 0);
   const openDetailType = await desktopPage.evaluate(() => ({
     items: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-items')).fontSize),
     note: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-note')).fontSize)
@@ -986,6 +994,11 @@ try {
   assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'false');
   await firstAgendaRow.click();
   const actions = desktopPage.locator('.agenda-actions');
+  await desktopPage.mouse.move(0, 0);
+  assert.equal(await actions.evaluate(el => getComputedStyle(el).opacity), '0');
+  await desktopPage.keyboard.press('Tab');
+  assert.equal(await actions.evaluate(el => getComputedStyle(el).opacity), '1', '键盘聚焦时显示图标');
+  await firstAgendaRow.hover();
   assert.equal(await actions.locator('button').count(), 3);
   assert.equal(await actions.getByRole('button', { name: '修改' }).isVisible(), true);
   assert.equal(await actions.getByRole('button', { name: /历史版本/ }).isVisible(), true);
