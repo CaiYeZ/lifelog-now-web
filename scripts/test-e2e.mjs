@@ -2500,6 +2500,24 @@ try {
   await editor.locator('.agenda-row').filter({ hasText: '删除确认期间的新版本' }).waitFor();
   await peerEditor.reload();
   pass('旧删除确认不删除其他页面的新修订，不增加待同步计数或清空背景');
+  await openEditor(editor, '刷新后继续修改');
+  await editor.locator('.edit-form textarea').last().fill('感想草稿');
+  await editor.locator('.edit-form input').first().fill('背景草稿');
+  await editor.locator('.edit-form input').last().fill('地点草稿');
+  await editor.reload();
+  const recover = editor.getByRole('button', { name: /继续未保存的修改/ });
+  await recover.click();
+  assert.equal(await editor.locator('.edit-items-input').inputValue(), '刷新后继续修改');
+  assert.equal(await editor.locator('.edit-form textarea').last().inputValue(), '感想草稿');
+  assert.equal(await editor.locator('.edit-form input').first().inputValue(), '背景草稿');
+  assert.equal(await editor.locator('.edit-form input').last().inputValue(), '地点草稿');
+  await editor.locator('.edit-form .primary-button').click();
+  await editor.locator('.agenda-row').filter({ hasText: '刷新后继续修改' }).waitFor();
+  await editor.reload();
+  await editor.locator('.agenda-row').waitFor();
+  assert.equal(await recover.count(), 0);
+  await peerEditor.reload();
+  pass('手动编辑刷新后恢复四个字段，保存后清除草稿');
   await openEditor(editor, '尚未提交的草稿');
   await openEditor(peerEditor, '另一页先保存');
   await peerEditor.locator('.edit-form .primary-button').click();
@@ -2519,6 +2537,7 @@ try {
   assert.equal(await editor.locator('.edit-form .primary-button').isDisabled(), true);
   await editor.getByRole('button', { name: '取消修改' }).click();
   await editor.locator('.empty-day').waitFor();
+  assert.equal(await recover.count(), 0);
   await editContext.close();
   pass('另一页修改或删除后保留编辑草稿，不覆盖新版本或复活已删除记录');
 

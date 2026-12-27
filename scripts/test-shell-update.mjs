@@ -66,7 +66,7 @@ export async function testShellUpdate(browser, root, results) {
         getComputedStyle(document.documentElement).getPropertyValue('--shell-build').trim() || 'A'
       ]), [expected, expected, expected]);
     };
-    const checkZip = async expected => {
+    const checkZip = async (expected, text) => {
       await page.locator('.side-nav-item').filter({ hasText: '设置' }).click();
       const [download] = await Promise.all([
         page.waitForEvent('download'),
@@ -74,7 +74,7 @@ export async function testShellUpdate(browser, root, results) {
       ]);
       const zip = await JSZip.loadAsync(fs.readFileSync(await download.path()));
       const notes = await Promise.all(zip.file(/\.md$/).map(file => file.async('string')));
-      assert.match(notes.join(''), /升级前保存的记录/);
+      assert.ok(notes.join('').includes(text));
       assert.equal(await page.evaluate(() => window.zipBuild || 'A'), expected);
     };
     const update = () => page.evaluate(async () => {
@@ -122,19 +122,52 @@ export async function testShellUpdate(browser, root, results) {
     page = await context.newPage();
     await page.goto(url);
     await checkPage('A');
-    await checkZip('A');
+    await checkZip('A', '升级前保存的记录');
     await context.setOffline(false);
     fault = undefined;
+    const edit = async tab => {
+      await tab.goto(url + '#/today');
+      await tab.locator('.agenda-row').click();
+      await tab.getByRole('button', { name: '修改', exact: true }).click();
+      await tab.locator('.edit-items-input').fill('未保存的修改');
+    };
+    version = a;
+    await edit(page);
+    const peer = await context.newPage();
+    await edit(peer);
+    await peer.locator('.edit-items-input').fill('另一页的修改');
+    await peer.locator('.edit-form .primary-button').click();
+    await peer.locator('.agenda-row').waitFor();
+    await peer.close();
+    await page.locator('.edit-form .primary-button').click();
+    await page.locator('.edit-form .form-error').waitFor();
+    await page.evaluate(() => {
+      window.changes = 0;
+      navigator.serviceWorker.addEventListener('controllerchange', () => window.changes++);
+    });
+    version = b;
     assert.equal(await update(), 'installed');
+    assert.equal(await page.evaluate(() => window.changes), 0);
+    assert.equal(await page.locator('.edit-items-input').inputValue(), '未保存的修改');
     await page.goto(url);
     await checkPage('A');
-    await checkZip('A');
+    await checkZip('A', '另一页的修改');
     await page.close();
     await context.setOffline(true);
     page = await context.newPage();
     await page.goto(url);
     await checkPage('B');
-    await checkZip('B');
+    await checkZip('B', '另一页的修改');
+    await page.goto(url + '#/today');
+    const recover = page.getByRole('button', { name: /继续未保存的修改/ });
+    await recover.click();
+    assert.equal(await page.locator('.edit-items-input').inputValue(), '未保存的修改');
+    await page.locator('.edit-form .primary-button').click();
+    await page.locator('.edit-form .form-error').filter({ hasText: '已更新' }).waitFor();
+    await page.getByRole('button', { name: '取消修改' }).click();
+    await page.reload();
+    await page.locator('.agenda-row').filter({ hasText: '另一页的修改' }).waitFor();
+    assert.equal(await recover.count(), 0);
   } finally {
     await context.close();
     server.close();

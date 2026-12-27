@@ -44,6 +44,7 @@ import {
   type LogMode,
   type RevisionSnapshot
 } from '../domain/types';
+import { discardEdit, pendingEdits, startEdit, storeEdit, type EntryEdit } from '../state/entryEdit';
 import type { LifeLogApi } from '../state/useLifeLog';
 import { LegacyDocumentView } from './LegacyDocumentView';
 import { RichText } from './RichText';
@@ -160,11 +161,10 @@ export function DayPanel({
   /** Today: one scan-friendly agenda grouped by time of day. */
   agendaMode?: boolean;
 }) {
-  const [editBase, setEditBase] = useState<Entry | null>(null);
-  const [editItems, setEditItems] = useState('');
-  const [editNote, setEditNote] = useState('');
-  const [editBackground, setEditBackground] = useState('');
-  const [editLocation, setEditLocation] = useState('');
+  const [edit, setEdit] = useState<EntryEdit | null>(null);
+  const editBase = edit?.base;
+  const savedEdits = useMemo(() => editBase ? [] : pendingEdits(dayKey), [dayKey, editBase]);
+  const [editStorageError, setEditStorageError] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [deleteBase, setDeleteBase] = useState<Entry | null>(null);
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
@@ -174,7 +174,7 @@ export function DayPanel({
   const [collapsedPeriods, setCollapsedPeriods] = useState(() => new Set<string>());
 
   useEffect(() => {
-    setEditBase(null);
+    setEdit(null);
     setDeleteBase(null);
     setHistoryOpenId(null);
     setEditError(null);
@@ -248,13 +248,39 @@ export function DayPanel({
     return () => window.clearTimeout(timer);
   }, [dayEntries, dayKey, focusEntryId, timelineLimit]);
 
-  const beginEdit = (entry: Entry) => {
+  const changeEdit = (field: 'items' | 'note' | 'location' | 'background', value: string) => {
+    if (!edit) return;
+    const next = { ...edit, [field]: value };
+    try {
+      setEdit(storeEdit(edit, next));
+      setEditStorageError(false);
+    } catch {
+      setEdit(next);
+      setEditStorageError(true);
+    }
+  };
+
+  const closeEdit = () => {
+    if (!edit) return;
+    try {
+      discardEdit(edit);
+    } catch {
+      showToast('本机修改草稿未能清除。', 'error');
+    }
+    setEdit(null);
+  };
+
+  const beginEdit = (entry: Entry, saved?: EntryEdit) => {
     setHistoryOpenId(null);
-    setEditBase(entry);
-    setEditItems(entry.items.join('\n'));
-    setEditNote(entry.note);
-    setEditBackground(entry.background ?? '');
-    setEditLocation(entry.location ?? '');
+    if (saved) {
+      setCollapsedPeriods(current => {
+        const next = new Set(current);
+        next.delete(dayKey + ':' + agendaPeriod(entry));
+        return next;
+      });
+    }
+    setEdit(saved ?? startEdit(entry));
+    setEditStorageError(false);
     setEditError(null);
     setDeleteBase(null);
   };
@@ -262,14 +288,14 @@ export function DayPanel({
   const saveEdit = async (event: FormEvent) => {
     event.preventDefault();
     const original = editBase;
-    if (!original || working || editMissing) return;
+    if (!edit || !original || working || editMissing) return;
     const draft = cleanDraft({
       mode: original.mode,
-      items: parseItems(editItems),
-      note: editNote,
-      background: normalizeSingleLine(editBackground) || null,
+      items: parseItems(edit.items),
+      note: edit.note,
+      background: normalizeSingleLine(edit.background) || null,
       backgroundKind: original.backgroundKind,
-      location: normalizeSingleLine(editLocation, 80) || null
+      location: normalizeSingleLine(edit.location, 80) || null
     });
     if (draft.items.length === 0 && !draft.note && !draft.background) {
       setEditError('内容不能全部留空。如不再需要，请删除这一条。');
@@ -279,7 +305,7 @@ export function DayPanel({
     setEditError(null);
     try {
       await api.editExisting(original, draft);
-      setEditBase(null);
+      closeEdit();
       showToast('文字已更新，原来的记录时刻没有改变。');
     } catch (error) {
       setEditError(error instanceof Error ? error.message : String(error));
@@ -477,6 +503,15 @@ export function DayPanel({
         </header>
       )}
 
+      {savedEdits.map(saved => (
+        <button key={saved.key} type="button" className="soft-button"
+          style={{ maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+          onClick={() => beginEdit(saved.base, saved)}>
+          继续未保存的修改 · {formatClock(saved.base.observedAt, saved.base.offsetMinutes)}
+          {' '}{(saved.items || saved.note || saved.background || saved.location).slice(0, 16)}
+        </button>
+      ))}
+
       {legacyDocument && (
         <LegacyDocumentView
           document={legacyDocument}
@@ -500,7 +535,7 @@ export function DayPanel({
         <div>
             <ol className="timeline">
             {visibleDayEntries.map((entry) => {
-            const isEditing = editBase?.id === entry.id;
+            const isEditing = edit && edit.base.id === entry.id;
             const previousLocation = previousLocationById.get(entry.id) ?? null;
             const agendaOpen = agendaMode && agendaOpenId === entry.id;
             const periodHeading = agendaMode ? agendaPeriodById.get(entry.id) : undefined;
@@ -543,7 +578,7 @@ export function DayPanel({
                           <span className="edit-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</span>
                           <ModeBadge mode={entry.mode} />
                         </div>
-                        <button type="button" className="round-icon-button subtle" onClick={() => setEditBase(null)} aria-label="取消修改">
+                        <button type="button" className="round-icon-button subtle" onClick={closeEdit} aria-label="取消修改">
                           <X size={17} />
                         </button>
                       </div>
@@ -551,40 +586,42 @@ export function DayPanel({
                       <label className="edit-label" htmlFor={`edit-items-${entry.id}`}>事项（一行一件）</label>
                       <textarea
                         id={`edit-items-${entry.id}`}
+                        autoFocus
                         className="edit-items-input"
                         rows={Math.max(3, entry.items.length + 1)}
                         wrap="off"
-                        value={editItems}
-                        onChange={(event) => setEditItems(event.target.value)}
+                        value={edit.items}
+                        onChange={(event) => changeEdit('items', event.target.value)}
                       />
                       <label className="edit-label" htmlFor={`edit-background-${entry.id}`}>附记背景或等待（可选）</label>
                       <input
                         id={`edit-background-${entry.id}`}
                         type="text"
-                        value={editBackground}
-                        onChange={(event) => setEditBackground(event.target.value)}
+                        value={edit.background}
+                        onChange={(event) => changeEdit('background', event.target.value)}
                         placeholder="留空表示这条不附记背景"
                       />
                       <label className="edit-label" htmlFor={`edit-location-${entry.id}`}>地点（可选）</label>
                       <input
                         id={`edit-location-${entry.id}`}
                         type="text"
-                        value={editLocation}
-                        onChange={(event) => setEditLocation(event.target.value)}
+                        value={edit.location}
+                        onChange={(event) => changeEdit('location', event.target.value)}
                       />
                       <label className="edit-label" htmlFor={`edit-note-${entry.id}`}>感想</label>
                       <textarea
                         id={`edit-note-${entry.id}`}
                         rows={3}
-                        value={editNote}
-                        onChange={(event) => setEditNote(event.target.value)}
+                        value={edit.note}
+                        onChange={(event) => changeEdit('note', event.target.value)}
                         placeholder="可选"
                       />
+                      {editStorageError && <p className="form-error" role="alert">修改草稿暂时无法保存到本机，请先复制内容再离开。</p>}
                       {editMissing ? (
                         <p className="form-error" role="alert">这条记录已删除或已移出当天。请先复制草稿，再取消修改。</p>
                       ) : editError && <p className="form-error" role="alert">{editError}</p>}
                       <div className="edit-actions">
-                        <button type="button" className="soft-button" onClick={() => setEditBase(null)}>取消</button>
+                        <button type="button" className="soft-button" onClick={closeEdit}>取消</button>
                         <button type="submit" className="primary-button compact-button" disabled={working || !!editMissing}>
                           <Check size={17} /> {working ? '保存中…' : '保存修改'}
                         </button>
