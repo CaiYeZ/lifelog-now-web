@@ -56,6 +56,7 @@ function agendaPeriod(entry: Entry): string {
   const hour = localPseudoDate(entry.observedAt, entry.offsetMinutes).getUTCHours();
   if (hour < 5) return '凌晨';
   if (hour < 12) return '上午';
+  if (hour < 14) return '中午';
   if (hour < 18) return '下午';
   return '晚上';
 }
@@ -170,6 +171,7 @@ export function DayPanel({
   const [working, setWorking] = useState(false);
   const [timelineLimit, setTimelineLimit] = useState(TIMELINE_PAGE_SIZE);
   const [agendaOpenId, setAgendaOpenId] = useState<string | null>(null);
+  const [collapsedPeriods, setCollapsedPeriods] = useState(() => new Set<string>());
 
   useEffect(() => {
     setEditingId(null);
@@ -207,10 +209,18 @@ export function DayPanel({
     }
   }, [dayEntries, focusEntryId, timelineLimit]);
 
+  const focusedEntry = agendaMode && focusEntryId ? dayEntries.find(entry => entry.id === focusEntryId) : undefined;
+  const focusedPeriod = focusedEntry ? `${dayKey}:${agendaPeriod(focusedEntry)}` : null;
   useEffect(() => {
-    if (!agendaMode || !focusEntryId) return;
+    if (!focusedPeriod || !focusEntryId) return;
+    setCollapsedPeriods(current => {
+      if (!current.has(focusedPeriod)) return current;
+      const next = new Set(current);
+      next.delete(focusedPeriod);
+      return next;
+    });
     setAgendaOpenId(focusEntryId);
-  }, [agendaMode, focusEntryId]);
+  }, [focusedPeriod, focusEntryId]);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -334,6 +344,28 @@ export function DayPanel({
   const toggleAgendaEntry = (id: string) => {
     setConfirmDeleteId(null);
     setAgendaOpenId((current) => (current === id ? null : id));
+  };
+
+  const togglePeriod = (key: string, button: HTMLButtonElement) => {
+    button.focus({ preventScroll: true });
+    setCollapsedPeriods(current => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    // Keep the heading and the first two rows in view without moving an already visible heading.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== button) return;
+      const box = button.getBoundingClientRect();
+      const space = button.getAttribute('aria-expanded') === 'true' ? 112 : 12;
+      if (box.top < 12 || box.bottom + space > window.innerHeight) {
+        button.scrollIntoView({
+          block: 'center',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+        });
+      }
+    });
   };
 
   return (
@@ -467,14 +499,23 @@ export function DayPanel({
             const previousLocation = previousLocationById.get(entry.id) ?? null;
             const agendaOpen = agendaMode && agendaOpenId === entry.id;
             const periodHeading = agendaMode ? agendaPeriodById.get(entry.id) : undefined;
+            const periodKey = agendaMode ? `${dayKey}:${periodHeading ?? agendaPeriod(entry)}` : '';
+            const collapsed = collapsedPeriods.has(periodKey);
             return (
               <Fragment key={entry.id}>
                 {periodHeading && (
-                  <li className="agenda-period" aria-hidden="true">
-                    <span>{periodHeading}</span><small>{periodCounts.get(periodHeading)} 条</small>
+                  <li className="agenda-period">
+                    <button
+                      type="button"
+                      className="period-toggle"
+                      aria-expanded={!collapsed}
+                      onClick={event => togglePeriod(periodKey, event.currentTarget)}
+                    >
+                      <span>{periodHeading}</span><small>{periodCounts.get(periodHeading)} 条</small>
+                    </button>
                   </li>
                 )}
-                <li className={`timeline-item timeline-${entry.mode} ${agendaMode ? `agenda-item ${agendaOpen ? 'is-open' : ''}` : ''}`}>
+                <li hidden={collapsed} className={`timeline-item timeline-${entry.mode} ${agendaMode ? `agenda-item ${agendaOpen ? 'is-open' : ''}` : ''}`}>
                 <div className="timeline-rail" aria-hidden="true">
                   <span className="timeline-dot" />
                 </div>

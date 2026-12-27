@@ -7716,12 +7716,36 @@ body {
 
 .today-paper .agenda-period {
   gap: 0;
-  margin: 9px 0 1px;
+  margin: 6px 0 0;
   color: #903c27;
   font: 700 17px/26px var(--font-ui);
 }
 
-.today-paper .agenda-period:first-child { margin-top: 16px; }
+.today-paper .agenda-period:first-child { margin-top: 8px; }
+
+.today-paper .agenda-item[hidden] { display: none; }
+
+.period-toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .period-toggle:hover { background: #f8f9fa; }
+}
+
+.period-toggle:focus { background: #f3f4f5; }
+.period-toggle:focus small { color: #333b37; }
+.period-toggle:focus-visible { outline: 2px solid #ae674d; outline-offset: -2px; }
 
 .agenda-period span {
   width: var(--clock);
@@ -7740,15 +7764,21 @@ body {
 .agenda-period::before {
   position: absolute;
   left: var(--axis);
-  top: 7px;
+  top: 50%;
+  z-index: 2;
+  pointer-events: none;
   content: "";
   box-sizing: border-box;
   width: 12px;
   height: 12px;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   border: 3px solid #a44730;
   border-radius: 50%;
   background: white;
+}
+
+.agenda-period:has(> .period-toggle[aria-expanded="false"])::before {
+  background: #a44730;
 }
 
 @container (max-width: 480px) {
@@ -7784,7 +7814,7 @@ body {
   z-index: 1;
 }
 
-.agenda-period + .agenda-item::before { top: -8px; }
+.agenda-period + .agenda-item::before { top: -16px; }
 /* End at the final node, except for narration, which runs to the bottom of its line box. */
 .agenda-item:not(:has(+ .agenda-item))::before { bottom: calc(100% - 24px); }
 .agenda-item.is-open:not(:has(+ .agenda-item))::before { bottom: 24px; }

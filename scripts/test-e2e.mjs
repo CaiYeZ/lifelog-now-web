@@ -898,13 +898,13 @@ try {
       paperShadow: getComputedStyle(document.querySelector('.today-paper')).boxShadow,
       tableLight: getComputedStyle(document.body).backgroundImage,
       dayNavBottom: document.querySelector('.today-paper .agenda-day-nav').getBoundingClientRect().bottom,
-      firstPeriodTop: document.querySelector('.today-paper .agenda-period').getBoundingClientRect().top,
+      firstPeriodTop: document.querySelector('.today-paper .agenda-period span').getBoundingClientRect().top,
       timeFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-row-time')).fontSize),
       periodFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-period')).fontSize)
     };
   });
   assert.equal(agendaOverview.rows, 6);
-  assert.ok(agendaOverview.periods.length >= 1 && agendaOverview.periods.every((period) => ['凌晨', '上午', '下午', '晚上'].includes(period ?? '')));
+  assert.ok(agendaOverview.periods.length >= 1 && agendaOverview.periods.every((period) => ['凌晨', '上午', '中午', '下午', '晚上'].includes(period ?? '')));
   assert.equal(agendaOverview.openRows, 0);
   assert.equal(agendaOverview.withTime, agendaOverview.rows);
   assert.equal(agendaOverview.withSummary, agendaOverview.rows);
@@ -985,6 +985,18 @@ try {
   assert.equal(openCardPaint.backgroundColor, 'rgba(0, 0, 0, 0)', '鼠标移开后展开行不保留底色');
   assert.equal(openCardPaint.boxShadow, 'none', '展开行不应出现切断时间轴的描边或阴影');
   assert.equal(await desktopPage.locator('.agenda-period i').count(), 0);
+  const firstPeriod = desktopPage.locator('.period-toggle').first();
+  const periodFill = () => firstPeriod.evaluate(button => getComputedStyle(button.parentElement, '::before').backgroundColor);
+  await firstPeriod.click();
+  assert.equal(await firstPeriod.getAttribute('aria-expanded'), 'false');
+  assert.equal(await firstPeriod.evaluate(button => button === document.activeElement), true);
+  assert.equal(await periodFill(), 'rgb(164, 71, 48)');
+  assert.equal(await firstAgendaRow.isVisible(), false);
+  await firstPeriod.press('Enter');
+  assert.equal(await firstPeriod.getAttribute('aria-expanded'), 'true');
+  assert.equal(await periodFill(), 'rgb(255, 255, 255)');
+  assert.equal(await desktopPage.locator('.agenda-item').first().locator('.entry-note').isVisible(), true);
+  pass('点击时段收起记录并聚焦，键盘展开后恢复旁白，实心圆切换为空心圆');
   const openDetailType = await desktopPage.evaluate(() => ({
     items: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-items')).fontSize),
     note: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-note')).fontSize)
