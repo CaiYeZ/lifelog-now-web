@@ -47,6 +47,30 @@ afterEach(() => {
 });
 
 describe('one-way GitHub archive backup', () => {
+  it('preserves a matching sibling index on failed commits, retries and unchanged runs', () => {
+    const repo = tmp('literal');
+    git(repo, ['init']);
+    git(repo, ['config', 'user.name', 'Lifelog Test']);
+    git(repo, ['config', 'user.email', 'lifelog@example.invalid']);
+    const out = path.join(repo, '[AB]');
+    const generated = path.join(out, '2026-12-25.md');
+    const sibling = 'B/2026-12-25.md';
+    fs.mkdirSync(out);
+    fs.mkdirSync(path.join(repo, 'B'));
+    fs.writeFileSync(generated, 'archive\n');
+    fs.writeFileSync(path.join(repo, sibling), 'staged\n');
+    git(repo, ['add', '--', sibling]);
+    fs.writeFileSync(path.join(repo, sibling), 'working\n');
+    const options = { outputDirectory: out, files: [generated], message: 'archive' };
+    expect(() => commitGeneratedFiles({ ...options, message: '' })).toThrow('创建 Git 提交失败');
+    expect(git(repo, ['show', ':' + sibling])).toBe('staged');
+    expect(commitGeneratedFiles(options).commit).toBeTruthy();
+    expect(commitGeneratedFiles(options).commit).toBeNull();
+    expect(git(repo, ['show', '--name-only', '--format=', 'HEAD'])).toBe('[AB]/2026-12-25.md');
+    expect(git(repo, ['show', ':' + sibling])).toBe('staged');
+    expect(fs.readFileSync(path.join(repo, sibling), 'utf8')).toBe('working\n');
+  });
+
   it('commits only generated files and leaves other staged work untouched', () => {
     const repo = tmp('repo');
     git(repo, ['init']);

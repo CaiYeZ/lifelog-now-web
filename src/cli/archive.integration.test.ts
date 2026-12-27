@@ -60,7 +60,13 @@ describe('npm run archive integration', () => {
     );
     const backupPath = path.join(tmp('backup'), 'backup.json');
     fs.writeFileSync(backupPath, JSON.stringify(makeBackupFile([entry])));
-    const out = path.join(repo, 'LifeLog-Archive');
+    // The literal output directory also happens to be a Git wildcard.
+    const out = path.join(repo, 'LifeLog-[AB]');
+    const sibling = 'LifeLog-A/2026-12-25.md';
+    fs.mkdirSync(path.join(repo, 'LifeLog-A'));
+    fs.writeFileSync(path.join(repo, sibling), 'staged private edit\n');
+    git(repo, ['add', '--', sibling]);
+    fs.writeFileSync(path.join(repo, sibling), 'unstaged private edit\n');
     const result = runArchive([
       backupPath,
       out,
@@ -72,7 +78,9 @@ describe('npm run archive integration', () => {
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(fs.readFileSync(path.join(out, '2026-12-25.md'), 'utf8')).toContain('**17:25 截止**\n\n- 真实 CLI 测试');
     expect(git(bare, ['log', '-1', '--format=%s'])).toBe('LifeLog:_npm_CLI_test');
-    expect(git(bare, ['show', '--name-only', '--format=', 'HEAD'])).toBe('LifeLog-Archive/2026-12-25.md');
+    expect(git(bare, ['show', '--name-only', '--format=', 'HEAD'])).toBe('LifeLog-[AB]/2026-12-25.md');
+    expect(git(repo, ['show', ':' + sibling])).toBe('staged private edit');
+    expect(fs.readFileSync(path.join(repo, sibling), 'utf8')).toBe('unstaged private edit\n');
     expect(git(repo, ['status', '--porcelain'])).toContain('M other.txt');
   });
 

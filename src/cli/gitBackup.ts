@@ -53,8 +53,9 @@ export function commitGeneratedFiles(options: {
   });
   if (!relativePaths.length) return { commit: null, pushed: false, detail: '没有可提交的文件' };
 
-  must(git(root, ['add', '--', ...relativePaths]), '暂存生成文件');
-  const changed = git(root, ['diff', '--cached', '--quiet', '--', ...relativePaths]);
+  // -- ends option parsing but Git still interprets [AB] and other pathspec patterns.
+  must(git(root, ['--literal-pathspecs', 'add', '--', ...relativePaths]), '暂存生成文件');
+  const changed = git(root, ['--literal-pathspecs', 'diff', '--cached', '--quiet', '--', ...relativePaths]);
   // Bind a retry to this exact commit, branch, destination and archive set.
   // Store only a digest in local Git config, never the remote URL.
   const pendingKey = 'lifelog.pendingArchivePush';
@@ -85,7 +86,7 @@ export function commitGeneratedFiles(options: {
   if (changed.status !== 1) throw new Error(`检查 Git 差异失败：${changed.stderr}`);
 
   // --only makes a partial commit of the listed paths. Other staged files are not included.
-  must(git(root, ['commit', '--only', '-m', options.message, '--', ...relativePaths]), '创建 Git 提交');
+  must(git(root, ['--literal-pathspecs', 'commit', '--only', '-m', options.message, '--', ...relativePaths]), '创建 Git 提交');
   if (options.push) return pushArchive(false)!;
   const commit = must(git(root, ['rev-parse', '--short', 'HEAD']), '读取提交编号');
   return { commit, pushed: false, detail: `已提交 ${commit}，其他未提交的更改没有被包含。` };
