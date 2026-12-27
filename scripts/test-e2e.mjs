@@ -286,20 +286,18 @@ try {
   assert.equal(await cards.count(), 1);
   const firstTime = await cards.first().locator('.agenda-row-time').innerText();
   assert.match(firstTime, /^\d{2}:\d{2}$/);
-  assert.match(await cards.first().innerText(), /截止/);
+  assert.match(await cards.first().locator('.agenda-node').getAttribute('title'), /截止/);
   assert.match(await cards.first().innerText(), /吃午饭\(卤肉饭\)/);
   await cards.first().locator('.agenda-row').click();
   assert.match(await cards.first().innerText(), /希望以后不再漏掉细节/);
   assert.equal(await cards.first().locator('.entry-items li').count(), 2);
-  const timelineLabelSizes = await cards.first().evaluate((card) => {
-    const fontSize = (selector) => parseFloat(getComputedStyle(card.querySelector(selector)).fontSize);
-    return {
-      mode: fontSize('.mode-badge'),
-      location: fontSize('.location-badge')
-    };
-  });
-  assert.ok(timelineLabelSizes.mode >= 12, `模式标签字号应至少 12px：${timelineLabelSizes.mode}`);
-  assert.ok(timelineLabelSizes.location >= 12, `地点标签字号应至少 12px：${timelineLabelSizes.location}`);
+  const firstActions = cards.first().locator('.agenda-actions');
+  assert.equal(await firstActions.getByRole('button', { name: /历史版本/ }).isDisabled(), true);
+  assert.equal(await cards.first().locator('.agenda-node').isVisible(), true);
+  assert.equal(await cards.first().locator('.location-badge').isVisible(), false);
+  const countBox = await page.locator('.agenda-date-count').boundingBox();
+  const routeBox = await page.locator('.agenda-date-route').boundingBox();
+  assert.ok(routeBox && countBox && routeBox.y >= countBox.y + countBox.height, '地点在记录数下方单独一行');
   await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
   await page.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   pass('截止记录当场写入：时分精确到分钟，多条事项、感想、地点均显示');
@@ -458,7 +456,7 @@ try {
   await page.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 2);
-  assert.match(await cards.last().innerText(), /此刻/);
+  assert.match(await cards.last().locator('.agenda-node').getAttribute('title'), /此刻/);
   await cards.last().locator('.agenda-row').click();
   assert.match(await cards.last().innerText(), /背景播放：看《一起同过窗 2》/);
   await page.locator('.mobile-nav-item').filter({ hasText: '落笔' }).click();
@@ -511,7 +509,7 @@ try {
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 5);
   assert.match(await cards.last().innerText(), /开始读一本书/);
-  assert.match(await cards.last().locator('.agenda-row-mode').innerText(), /^开始$/);
+  assert.match(await cards.last().locator('.agenda-node').getAttribute('title'), /^开始$/);
   pass('开始式单独保留；保存后自动回到最常用的截止模式，减少下次记错模式');
 
   console.log('\n[3] 只改文字、保留历史版本');
@@ -526,8 +524,7 @@ try {
   cards = page.locator('.timeline-item');
   assert.equal(await cards.count(), 6);
   await cards.last().locator('.agenda-row').click();
-  await cards.last().locator('.agenda-menu-button').click();
-  await cards.last().getByRole('menuitem', { name: '删除', exact: true }).click();
+  await cards.last().getByRole('button', { name: '删除', exact: true }).click();
   await cards.last().locator('.danger-button').click();
   await toast(page, '这一条已删除');
   assert.equal(await page.locator('.timeline-item').count(), 5);
@@ -537,17 +534,15 @@ try {
   let first = page.locator('.timeline-item').filter({ hasText: '吃午饭(卤肉饭)' });
   const editedEntryId = await first.locator('.timeline-card').getAttribute('id');
   await first.locator('.agenda-row').click();
-  await first.locator('.agenda-menu-button').click();
-  await first.getByRole('menuitem', { name: '改文字', exact: true }).click();
+  await first.getByRole('button', { name: '修改', exact: true }).click();
   first = page.locator(`#${editedEntryId}`);
   await first.locator('.edit-form textarea').first().fill('睡觉\n吃午饭(牛肉饭)');
   await first.locator('.edit-form .primary-button').click();
   await toast(page, '文字已更新');
   assert.equal(await first.locator('.agenda-row-time').innerText(), firstTime);
   assert.match(await first.innerText(), /牛肉饭/);
-  assert.match(await first.locator('.agenda-row-mode').innerText(), /^截止$/);
-  await first.locator('.agenda-menu-button').click();
-  await first.getByRole('menuitem', { name: /历史 1/ }).click();
+  assert.match(await first.locator('.agenda-node').getAttribute('title'), /^截止$/);
+  await first.getByRole('button', { name: /历史版本 1/ }).click();
   assert.match(await first.locator('.history-panel').innerText(), /卤肉饭/);
   const diff = first.locator('.revision-diff');
   await diff.waitFor();
@@ -557,8 +552,7 @@ try {
   await toast(page, '旧版本的内容已恢复');
   assert.match(await first.innerText(), /卤肉饭/);
   assert.equal(await first.locator('.agenda-row-time').innerText(), firstTime);
-  await first.locator('.agenda-menu-button').click();
-  await first.getByRole('menuitem', { name: /历史 2/ }).waitFor();
+  await first.getByRole('button', { name: /历史版本 2/ }).waitFor();
   pass('改文字不改变原记录时刻和模式；旧版本可查看、可恢复，恢复也追加历史');
 
   console.log('\n[4] 飞行模式、关闭重开、回到正确时间');
@@ -903,7 +897,7 @@ try {
       paperShadow: getComputedStyle(document.querySelector('.today-paper')).boxShadow,
       tableLight: getComputedStyle(document.body).backgroundImage,
       dayNavBottom: document.querySelector('.today-paper .agenda-day-nav').getBoundingClientRect().bottom,
-      timelineTop: document.querySelector('.today-paper .timeline').getBoundingClientRect().top,
+      firstPeriodTop: document.querySelector('.today-paper .agenda-period').getBoundingClientRect().top,
       timeFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-row-time')).fontSize),
       periodFontSize: parseFloat(getComputedStyle(document.querySelector('.today-paper .agenda-period')).fontSize)
     };
@@ -916,8 +910,8 @@ try {
   assert.equal(await desktopPage.locator('.today-paper-ribbon').count(), 0, '清爽单页日程不再叠放小缎带');
   assert.notEqual(agendaOverview.paperShadow, 'none', '今日纸页应有柔和纸页阴影');
   assert.equal(agendaOverview.tableLight, 'none', '简约风使用干净的纯色背景');
-  assert.ok(agendaOverview.dayNavBottom < agendaOverview.timelineTop, '今日页应回到单列：日期页头在上，日程在下');
-  assert.ok(Math.abs(agendaOverview.timeFontSize - 22) < 0.1, `今日记录的时刻应为预览的 22px：${agendaOverview.timeFontSize}`);
+  assert.ok(agendaOverview.firstPeriodTop - agendaOverview.dayNavBottom >= 16, '日期页头和首个时段标题之间应保留 16px 间距');
+  assert.ok(Math.abs(agendaOverview.timeFontSize - 18) < 0.1, `今日记录的时刻应为预览的 18px：${agendaOverview.timeFontSize}`);
   assert.ok(Math.abs(agendaOverview.periodFontSize - 17) < 0.1, `时段标题应为预览的 17px：${agendaOverview.periodFontSize}`);
   const todayTypeScale = await desktopPage.evaluate(() => {
     const size = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize);
@@ -927,19 +921,17 @@ try {
       weekday: size('.today-paper .agenda-date-copy h2'),
       count: size('.today-paper .agenda-date-count'),
       route: size('.today-paper .agenda-date-route'),
-      mode: size('.today-paper .agenda-row-mode'),
       summary: size('.today-paper .agenda-row-summary'),
       footButton: size('.today-view .view-heading > .soft-button')
     };
   });
   assert.deepEqual(todayTypeScale, {
-    dayNumber: 68,
+    dayNumber: 58,
     month: 13,
     weekday: 19,
     count: 11.5,
     route: 12,
-    mode: 11.5,
-    summary: 16.5,
+    summary: 16,
     footButton: 11.5
   }, '今日页字号应逐项与确认的静态预览一致');
   assert.equal(await desktopPage.locator('.agenda-notes-toggle, .agenda-note-preview').count(), 0, '今日页不保留参考图的“显示旁白”复制控件');
@@ -954,7 +946,7 @@ try {
   const todayModeColors = await desktopPage.evaluate(() => Object.fromEntries(
     ['now', 'cutoff', 'start'].map((mode) => [
       mode,
-      getComputedStyle(document.querySelector(`.today-paper .timeline-${mode} .agenda-row-mode`)).color
+      getComputedStyle(document.querySelector(`.today-paper .timeline-${mode} .agenda-node`)).backgroundColor
     ])
   ));
   assert.equal(new Set(Object.values(todayModeColors)).size, 3, `此刻 / 截止 / 开始 应保持三种状态色：${JSON.stringify(todayModeColors)}`);
@@ -983,21 +975,24 @@ try {
   assert.equal(openCardPaint.borderRightWidth, '0px');
   assert.equal(openCardPaint.borderBottomWidth, '0px');
   assert.equal(openCardPaint.backgroundImage, 'none', '展开行不能叠加旧渐变');
-  assert.equal(openCardPaint.backgroundColor, 'rgb(255, 255, 255)', '展开行应使用纯白底');
+  assert.equal(openCardPaint.backgroundColor, 'rgb(247, 249, 248)', '展开行应使用浅灰绿底');
   assert.ok(openCardPaint.boxShadow.includes('inset') && openCardPaint.boxShadow.includes('1px'), '展开行应以 1px 内描边区分于白底');
   const openDetailType = await desktopPage.evaluate(() => ({
     items: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-items')).fontSize),
     note: parseFloat(getComputedStyle(document.querySelector('.agenda-item.is-open .entry-note')).fontSize)
   }));
-  assert.deepEqual(openDetailType, { items: 15.5, note: 15 }, '展开后的正文和旁白字号应与预览一致');
+  assert.deepEqual(openDetailType, { items: 16, note: 15 }, '展开后的正文和旁白字号应与预览一致');
   await desktopPage.locator('.agenda-item').first().locator('.entry-note').click();
   assert.equal(await firstAgendaRow.getAttribute('aria-expanded'), 'false');
   await firstAgendaRow.click();
-  await desktopPage.locator('.agenda-menu-button').first().click();
-  assert.equal(await desktopPage.locator('.agenda-menu-panel').isVisible(), true);
-  assert.match(await desktopPage.locator('.agenda-menu-panel').innerText(), /改文字[\s\S]*删除/);
+  const actions = desktopPage.locator('.agenda-actions');
+  assert.equal(await actions.locator('button').count(), 3);
+  assert.equal(await actions.getByRole('button', { name: '修改' }).isVisible(), true);
+  assert.equal(await actions.getByRole('button', { name: /历史版本/ }).isVisible(), true);
+  await actions.getByRole('button', { name: '删除' }).click();
+  await desktopPage.locator('.agenda-delete-confirm').waitFor();
   await desktopPage.keyboard.press('Escape');
-  assert.equal(await desktopPage.locator('.agenda-menu-panel').count(), 0);
+  assert.equal(await desktopPage.locator('.agenda-delete-confirm').count(), 0);
   const secondAgendaRow = desktopPage.locator('.agenda-item').nth(1).locator('.agenda-row');
   await secondAgendaRow.click();
   assert.equal(await desktopPage.locator('.agenda-item.is-open').count(), 1, '同一时间只能展开一条记录');
@@ -1006,7 +1001,7 @@ try {
   await secondAgendaRow.click();
   assert.equal(await desktopPage.locator('.agenda-item.is-open').count(), 0);
   await desktopPage.locator('.today-paper .entry-body').first().waitFor({ state: 'hidden' });
-  pass('今日页是简约单页日程：日期区收录数、地点路线与放大时刻；点击整条记录可切换详情，但同一时间只开一条；详情操作收进 ··· 菜单');
+  pass('今日页使用时间轴，展开单条记录显示三个直接操作，Esc 取消删除');
 
   await desktopPage.setViewportSize({ width: 900, height: 1000 });
   await desktopPage.waitForTimeout(100);
@@ -1018,18 +1013,16 @@ try {
       weekday: size('.today-paper .agenda-date-copy h2'),
       period: size('.today-paper .agenda-period span'),
       time: size('.today-paper .agenda-row-time'),
-      mode: size('.today-paper .agenda-row-mode'),
       summary: size('.today-paper .agenda-row-summary')
     };
   });
   assert.deepEqual(compactTodayType, {
-    dayNumber: 58,
+    dayNumber: 48,
     month: 12,
     weekday: 18,
-    period: 16,
-    time: 20,
-    mode: 11,
-    summary: 13.5
+    period: 17,
+    time: 16,
+    summary: 14
   }, '900px 及以下应与静态预览使用同一套紧凑字号，不能等缩到手机宽才切换');
   await desktopPage.setViewportSize({ width: 1440, height: 1000 });
   await desktopPage.waitForTimeout(100);
@@ -1475,8 +1468,7 @@ try {
   assert.equal(await linkedCard.locator('a.inline-link').innerText(), '链接示例');
   assert.equal(await linkedCard.locator('a.inline-link').getAttribute('href'), 'https://example.com/a');
   assert.equal(await linkedCard.locator('a.inline-link').getAttribute('rel'), 'noopener noreferrer');
-  await linkedCard.locator('.agenda-menu-button').click();
-  await linkedCard.getByRole('menuitem', { name: /改文字/ }).click();
+  await linkedCard.getByRole('button', { name: /修改/ }).click();
   const linkEditForm = desktopPage.locator('.edit-form');
   assert.equal(await linkEditForm.locator('textarea').first().inputValue(), '读@[链接示例](https://example.com/a)');
   await linkEditForm.locator('.edit-actions .soft-button').click();
@@ -1496,8 +1488,7 @@ try {
   assert.ok(dashRendered.includes('7:00–8:00'), `-- 应显示为 Typora 的 en dash：${dashRendered}`);
   assert.ok(dashRendered.includes('正文—结束'), `--- 应显示为 Typora 的 em dash：${dashRendered}`);
   assert.equal(await dashCard.locator('.entry-body .inline-code').innerText(), '--');
-  await dashCard.locator('.agenda-menu-button').click();
-  await dashCard.getByRole('menuitem', { name: /改文字/ }).click();
+  await dashCard.getByRole('button', { name: /修改/ }).click();
   assert.equal(
     await dashCard.locator('.edit-form textarea').first().inputValue(),
     '时间7:00--8:00，`--`原样，正文---结束'
@@ -1958,7 +1949,7 @@ try {
   await waitingCard.waitFor();
   await waitingCard.locator('.agenda-row').click();
   assert.match(await waitingCard.locator('.entry-background').innerText(), /正在等待：AI 生成完成/);
-  assert.match(await waitingCard.locator('.agenda-row-mode').innerText(), /^此刻$/);
+  assert.match(await waitingCard.locator('.agenda-node').getAttribute('title'), /^此刻$/);
   const stoppedWait = desktopPage.locator('.timeline-item').filter({ hasText: '结束等待：AI 生成完成' });
   await stoppedWait.waitFor();
   assert.equal(await desktopPage.locator('.background-dock').count(), 0);
@@ -2158,7 +2149,7 @@ try {
   assert.equal(todayHeadingMeta.hasEyebrow, true, '今日页应恢复英文眉题');
   assert.equal(todayHeadingMeta.eyebrowText, 'ONE DAY, ONE PAGE');
   assert.notEqual(todayHeadingMeta.eyebrowDisplay, 'none');
-  assert.equal(todayHeadingMeta.hasDescription, false, '今日页使用单行标题，说明收进页面信息里，不和日期重复');
+  assert.equal(todayHeadingMeta.hasDescription, true, '今日页显示说明文字');
   const revertedToday = await desktopPage.evaluate(() => ({
     items: document.querySelectorAll('.today-paper .timeline-item').length,
     peeks: document.querySelectorAll('.today-paper .timeline-peek').length,
@@ -2180,7 +2171,7 @@ try {
   });
   assert.equal(flatToday.backgroundColor, 'rgba(0, 0, 0, 0)', `今日记录不应是有独立底色的卡片：${JSON.stringify(flatToday)}`);
   assert.equal(flatToday.borderLeftWidth, '0px');
-  assert.equal(flatToday.borderBottomWidth, '1px');
+  assert.equal(flatToday.borderBottomWidth, '0px');
   assert.equal(flatToday.borderRadius, '0px');
   assert.equal(flatToday.boxShadow, 'none');
   assert.equal(flatToday.columns, 'auto', '今日页应使用单列连续日程，而不是多栏文章排版');

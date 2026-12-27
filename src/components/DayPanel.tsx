@@ -167,7 +167,6 @@ export function DayPanel({
   const [working, setWorking] = useState(false);
   const [timelineLimit, setTimelineLimit] = useState(TIMELINE_PAGE_SIZE);
   const [agendaOpenId, setAgendaOpenId] = useState<string | null>(null);
-  const [agendaMenuId, setAgendaMenuId] = useState<string | null>(null);
 
   useEffect(() => {
     setEditingId(null);
@@ -176,7 +175,6 @@ export function DayPanel({
     setEditError(null);
     setTimelineLimit(TIMELINE_PAGE_SIZE);
     setAgendaOpenId(null);
-    setAgendaMenuId(null);
   }, [dayKey]);
 
   const chronologicalDayEntries = useMemo(
@@ -209,28 +207,16 @@ export function DayPanel({
   useEffect(() => {
     if (!agendaMode || !focusEntryId) return;
     setAgendaOpenId(focusEntryId);
-    setAgendaMenuId(null);
   }, [agendaMode, focusEntryId]);
 
   useEffect(() => {
-    if (!agendaMenuId) return;
-    const closeMenu = (event: PointerEvent) => {
-      if ((event.target as Element | null)?.closest('.agenda-menu')) return;
-      setAgendaMenuId(null);
-      setConfirmDeleteId(null);
+    if (!confirmDeleteId) return;
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConfirmDeleteId(null);
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      setAgendaMenuId(null);
-      setConfirmDeleteId(null);
-    };
-    document.addEventListener('pointerdown', closeMenu);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('pointerdown', closeMenu);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [agendaMenuId]);
+    document.addEventListener('keydown', cancel);
+    return () => document.removeEventListener('keydown', cancel);
+  }, [confirmDeleteId]);
 
   useEffect(() => {
     if (!focusEntryId) return;
@@ -244,8 +230,7 @@ export function DayPanel({
   }, [dayEntries, dayKey, focusEntryId, timelineLimit]);
 
   const beginEdit = (entry: Entry) => {
-    setAgendaMenuId(null);
-    setConfirmDeleteId(null);
+    setHistoryOpenId(null);
     setEditingId(entry.id);
     setEditItems(entry.items.join('\n'));
     setEditNote(entry.note);
@@ -312,7 +297,6 @@ export function DayPanel({
     try {
       await api.removeExisting(id);
       setConfirmDeleteId(null);
-      setAgendaMenuId(null);
       setAgendaOpenId((current) => (current === id ? null : current));
       showToast('这一条已删除。');
     } catch (error) {
@@ -322,12 +306,13 @@ export function DayPanel({
     }
   };
 
-  const displayedEntries = visibleDayEntries;
+  const periodCounts = new Map<string, number>();
   const agendaPeriodById = new Map<string, string>();
   if (agendaMode) {
     let previousPeriod = '';
-    for (const entry of displayedEntries) {
+    for (const entry of dayEntries) {
       const period = agendaPeriod(entry);
+      periodCounts.set(period, (periodCounts.get(period) ?? 0) + 1);
       if (period !== previousPeriod) {
         agendaPeriodById.set(entry.id, period);
         previousPeriod = period;
@@ -344,7 +329,6 @@ export function DayPanel({
     return stops;
   }, [dayEntries]);
   const toggleAgendaEntry = (id: string) => {
-    setAgendaMenuId(null);
     setConfirmDeleteId(null);
     setAgendaOpenId((current) => (current === id ? null : id));
   };
@@ -478,7 +462,7 @@ export function DayPanel({
               <Fragment key={entry.id}>
                 {periodHeading && (
                   <li className="agenda-period" aria-hidden="true">
-                    <span>{periodHeading}</span><i />
+                    <span>{periodHeading}</span><small>{periodCounts.get(periodHeading)} 条</small><i />
                   </li>
                 )}
                 <li className={`timeline-item timeline-${entry.mode} ${agendaMode ? `agenda-item ${agendaOpen ? 'is-open' : ''}` : ''}`}>
@@ -491,7 +475,7 @@ export function DayPanel({
                   tabIndex={focusEntryId === entry.id ? -1 : undefined}
                   onClick={agendaMode && !isEditing ? (event) => {
                     const target = event.target as HTMLElement;
-                    const interactive = target.closest('button, a, input, textarea, select, label, .history-panel, .agenda-menu');
+                    const interactive = target.closest('button, a, input, textarea, select, label, .history-panel, .agenda-actions, .agenda-delete-confirm');
                     if (interactive && !interactive.classList.contains('agenda-row')) return;
                     if (window.getSelection()?.toString().trim()) return;
                     toggleAgendaEntry(entry.id);
@@ -556,17 +540,44 @@ export function DayPanel({
                           type="button"
                           className="agenda-row"
                           aria-expanded={agendaOpen}
-                          title={agendaSummary(entry)}
+                          aria-label={`${formatClock(entry.observedAt, entry.offsetMinutes)} ${MODE_LABEL[entry.mode]} ${agendaSummary(entry)}`}
                         >
                           <time className="agenda-row-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
-                          <span className="agenda-row-mode">{MODE_LABEL[entry.mode]}</span>
+                          <span className="agenda-node" title={MODE_LABEL[entry.mode]} aria-hidden="true" />
                           <span className="agenda-row-main">
                             <span className="agenda-row-summary">
                               <RichText text={agendaSummary(entry)} query={highlightQuery} links={false} />
                             </span>
                           </span>
-                          <ChevronRight size={16} aria-hidden="true" />
                         </button>
+                      )}
+                      {agendaOpen && (
+                        <div className="agenda-actions" role="group" aria-label="记录操作">
+                          <button type="button" aria-label="修改" title="修改" onClick={() => beginEdit(entry)}>
+                            <Pencil size={17} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`历史版本 ${entry.history.length}`}
+                            title={entry.history.length ? `历史版本（${entry.history.length}）` : '暂无历史版本'}
+                            disabled={!entry.history.length}
+                            aria-expanded={historyOpenId === entry.id}
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              setHistoryOpenId(historyOpenId === entry.id ? null : entry.id);
+                            }}
+                          >
+                            <History size={17} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="danger" aria-label="删除" title="删除"
+                            onClick={() => {
+                              setHistoryOpenId(null);
+                              setConfirmDeleteId(entry.id);
+                            }}
+                          >
+                            <Trash2 size={17} aria-hidden="true" />
+                          </button>
+                        </div>
                       )}
                       <div className={`entry-body ${agendaMode ? (agendaOpen ? 'is-agenda-open' : 'is-agenda-closed') : ''}`}>
                       <div className="entry-meta">
@@ -639,56 +650,6 @@ export function DayPanel({
                         </div>
                       )}
                       </div>
-                      {agendaMode && (
-                        <div className="agenda-menu">
-                          <button
-                            type="button"
-                            className="agenda-menu-button"
-                            aria-label={`${formatClock(entry.observedAt, entry.offsetMinutes)} ${MODE_LABEL[entry.mode]} 的记录操作`}
-                            aria-haspopup="menu"
-                            aria-expanded={agendaMenuId === entry.id}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setConfirmDeleteId(null);
-                              setAgendaMenuId((current) => (current === entry.id ? null : entry.id));
-                            }}
-                          >
-                            <span aria-hidden="true">···</span>
-                          </button>
-                          {agendaMenuId === entry.id && (
-                            <div className="agenda-menu-panel" role="menu">
-                              {entry.history.length > 0 && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setAgendaMenuId(null);
-                                    setHistoryOpenId(historyOpenId === entry.id ? null : entry.id);
-                                  }}
-                                >
-                                  <History size={15} aria-hidden="true" /> 历史
-                                  <span className="agenda-menu-count">{entry.history.length}</span>
-                                </button>
-                              )}
-                              <button type="button" role="menuitem" onClick={() => beginEdit(entry)}>
-                                <Pencil size={15} aria-hidden="true" /> 改文字
-                              </button>
-                              <div className="agenda-menu-separator" role="separator" />
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="danger"
-                                onClick={() => {
-                                  setAgendaMenuId(null);
-                                  setConfirmDeleteId(entry.id);
-                                }}
-                              >
-                                <Trash2 size={15} aria-hidden="true" /> 删除
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
                     </>
                   )}
                 </article>

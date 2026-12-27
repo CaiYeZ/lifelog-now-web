@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>此刻 · 今日互动体验</title>
+<link rel="stylesheet" href="../src/styles.css">
+<style>
+  main{max-width:1160px;margin:auto;padding:24px 16px 64px}
+  .demo-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;font:13px/1.6 var(--font-ui);color:var(--muted);margin-bottom:24px}
+  .demo-bar button{flex:none}
+  .demo-message{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#24342c;color:white;padding:12px 20px;border-radius:12px;z-index:5;font-size:14px}
+</style>
+<style>
+  .variants{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 24px}
+  .variants button{padding:8px 12px;border:1px solid var(--line);border-radius:9px;color:var(--muted);background:white;cursor:pointer;font:13px var(--font-ui)}
+  .variants [aria-pressed=true]{color:#973d26;background:#fff4ef;border-color:#e6b49f}
+  /* D uses the application styles directly. Keep the earlier variants for comparison. */
+  .alternate .timeline :is(.agenda-period,.agenda-item){--clock:62px;--track:36px}
+  .alternate .agenda-period{gap:10px;margin:21px 0 5px;color:var(--ink);font:600 16px/1.4 var(--font-ui)}
+  .alternate .agenda-period span{width:auto}
+  .alternate .agenda-period small{color:var(--muted);font:400 12px var(--font-ui)}
+  .alternate .agenda-period i{margin:0;background:var(--line)}
+  .alternate:not([data-layout=B]) .agenda-period small::before{display:none}
+  .alternate:not([data-layout=B]) .agenda-period + .agenda-item::before{top:24px}
+  .alternate .agenda-period:first-child{margin-top:21px}
+  [data-layout=A] .agenda-period{font-size:15px}
+  [data-layout=A] .agenda-period small{order:1}
+  [data-layout=B] .agenda-period{gap:0;font-size:15px}
+  [data-layout=B] .agenda-period span{width:var(--clock);text-align:right}
+  [data-layout=B] .agenda-period i{display:none}
+  [data-layout=B] .agenda-period + .agenda-item::before{top:-10px}
+  [data-layout=B] .agenda-period small{display:flex;align-items:center}
+  [data-layout=B] .agenda-period small:before{content:"";box-sizing:border-box;width:10px;height:10px;border-radius:50%;background:white;border:2px solid #8e9c95;margin:0 calc(var(--track)/2 - 5px);transform:translateX(.5px)}
+  [data-layout=C] .agenda-period{gap:0;font-size:14px}
+  [data-layout=C] .agenda-period span{color:#43534d;background:#eff3f1;padding:4px 7px 4px 12px;border-radius:18px 0 0 18px;line-height:20px}
+  [data-layout=C] .agenda-period small{background:#eff3f1;padding:4px 12px 4px 0;border-radius:0 18px 18px 0;line-height:20px}
+  [data-layout=C] .agenda-period i{display:none}
+  @media(max-width:900px){.alternate .timeline :is(.agenda-item,.agenda-period){--clock:50px;--track:24px}}
+  @media(max-width:520px){.variants{display:grid;grid-template-columns:1fr 1fr}}
+</style>
+<main id="demo"></main>
+<script type="module" src="./today-live.jsx"></script>
+</html>
