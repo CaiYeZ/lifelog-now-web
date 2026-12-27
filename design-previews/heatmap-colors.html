@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>重读 · 热力图配色对比</title>
+<link rel="stylesheet" href="../src/styles.css">
+<style>
+body {display:block; overflow:auto; background:#f7f8f8; font-family:var(--font-ui)}
+main.review-view {display:grid; width:min(100%,1020px); gap:16px; padding:20px; margin:auto}
+section {min-width:0; background:white; border:1px solid var(--line); border-radius:18px; padding:18px 20px}
+header {display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+h2 {font:600 18px var(--font-ui); margin:0}
+b {color:var(--terracotta); margin-right:12px}
+.heatmap-legend {color:var(--muted);font-size:13px}
+.review-view .heatmap-scroll {padding-bottom:2px}
+.review-view .heatmap-cell {cursor:default}
+.review-view .heatmap-canvas {--heat-size:14px}
+.heatmap-grid,.heatmap-months {grid-template-columns:repeat(53,var(--heat-size))}
+.heatmap-months {margin-left:27px}
+.heatmap-grid {grid-template-rows:repeat(7,var(--heat-size))}
+</style>
+<main class="review-view"></main>
+<script>
+const themes = [
+  ['A','松柏绿',['#d9eee3','#98cfb3','#4eab84','#18694f']],
+  ['B','雾霾蓝',['#dceaf8','#a2c7e9','#6099ce','#2b588b']],
+  ['C','杏橙红',['#ffead0','#fac18c','#e98152','#b4432b']],
+  ['D','藤萝紫',['#eae4fa','#c7b9ed','#9782d4','#5d469a']]
+];
+// 以截图中 7 月 27 日至 12 月 27 日的 22 周为样本，按星期排列。
+const rows = [
+  "2341112333413234342241",
+  "1432324433133232344333",
+  "1421334323322323432311",
+  "1423334424223443421113",
+  "2431324423311342321134",
+  "1234133342122432211144",
+  "3422111423331343322324"
+];
+for(const [id,name,colors] of themes){
+  const card=document.createElement('section');
+  card.innerHTML='<header><h2><b>'+id+'</b>'+name+'</h2><div class="heatmap-legend">少</div></header><div class="heatmap-scroll"><div class="heatmap-canvas"><div class="heatmap-months"></div><div class="heatmap-body"><div class="heatmap-weekdays"></div><div class="heatmap-grid"></div></div></div></div>';
+  const find=s=>card.querySelector(s);
+  function block(parent,cls,level){
+    const item=document.createElement('i');
+    item.className=cls+' level-'+level;
+    if(level) item.style.backgroundColor=colors[level-1];
+    parent.append(item);
+    return item;
+  }
+  const legend=find('.heatmap-legend');
+  for(let i=0;i<5;i++) block(legend,'heatmap-swatch',i);
+  legend.append('多');
+  for(const text of ['一','','三','','五','','日']){
+    const label=document.createElement('span');
+    label.textContent=text;
+    find('.heatmap-weekdays').append(label);
+  }
+  for(let d=0;d<365;d++){
+    const date=new Date(2026,0,d+1);
+    const week=Math.floor((d+3)/7), day=(d+3)%7;
+    if(date.getDate()===1){
+      const label=document.createElement('span');
+      label.style.gridColumnStart=week+1;
+      label.textContent=(date.getMonth()+1)+'月';
+      find('.heatmap-months').append(label);
+    }
+    const level=d===166?4:d===206?2:week>=30&&week<=51?Number(rows[day][week-30]):0;
+    const cell=block(find('.heatmap-grid'),'heatmap-cell',level);
+    if(d<166||d>360) cell.classList.add('is-outside');
+    cell.style.gridArea=(day+1)+' / '+(week+1);
+    cell.title=(date.getMonth()+1)+'月'+date.getDate()+'日 · '+(colors[level-1]||'#f0f1f0');
+  }
+  document.querySelector('main').append(card);
+  const scroll=find('.heatmap-scroll');
+  scroll.scrollLeft=scroll.scrollWidth;
+}
+</script>
+</html>

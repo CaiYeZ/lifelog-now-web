@@ -461,10 +461,8 @@ export function DayPanel({
         <div className="records-divider"><span>新版记录</span></div>
       )}
       {dayEntries.length === 0 && !legacyDocument ? (
-        <div className="empty-day paper-card">
-          <div className="empty-day-illustration" aria-hidden="true">
-            <Feather size={31} strokeWidth={1.4} />
-          </div>
+        <div className="empty-day">
+          <Feather size={32} strokeWidth={1.5} aria-hidden="true" />
           <h3>这一页还空着</h3>
           <p>{dayKey === todayKey ? '日子还没有写完。回到「落笔」，记下第一件小事。' : '这一天没有留下记录。空白的日子，也可以只是被好好地过完。'}</p>
         </div>
