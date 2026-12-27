@@ -6,7 +6,7 @@ import {
   planLegacyImport,
   type ImportedLegacyFile
 } from '../domain/legacy';
-import { deleteEntry, editEntry } from '../domain/merge';
+import { deleteEntry } from '../domain/merge';
 import { applyImportedPreferences } from '../domain/preferences';
 import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
@@ -281,15 +281,22 @@ export function useLifeLog() {
 
   // Under lifelog-write, a matching token proves no other tab wrote since our
   // last save, even if its BroadcastChannel notification hasn't arrived yet.
-  const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
+  const prepareRow = useCallback(async (repo: LifeLogRepository) => {
     const previous = localStorage.getItem(WRITE_KEY);
     const cached = navigator.locks && previous && lastWrite.current === previous;
     const writeId = advanceWriteId();
     const base = cached ? entriesRef.current : sortEntries(await repo.all());
-    await repo.put(entry);
-    applyEntries(upsertSorted(base, entry), writeId);
-    return { id: entry.id, previous, writeId };
+    return (entry: Entry) => {
+      applyEntries(upsertSorted(base, entry), writeId);
+      return { id: entry.id, previous, writeId };
+    };
   }, [applyEntries]);
+
+  const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
+    const publish = await prepareRow(repo);
+    await repo.put(entry);
+    return publish(entry);
+  }, [prepareRow]);
 
   const setDirtyFlag = useCallback((value: boolean) => {
     setDirtyState(value);
@@ -517,18 +524,16 @@ export function useLifeLog() {
   );
 
   const editExisting = useCallback(
-    async (id: string, draft: LogDraft): Promise<Entry | null> => {
+    async (base: Entry, draft: LogDraft): Promise<Entry | null> => {
+      const { id } = base;
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       return withWriteLock(async () => {
-        const current = await repo.get(id);
-        if (!current) throw new Error('这条记录已经不存在。');
-        const next = editEntry(current, draft, deviceIdRef.current);
-        if (next === current) return current;
-        if (draftIsEmpty({ ...draft, items: next.items })) {
-          throw new Error('记录不能留空；如果不再需要，可以删除这一条。');
-        }
-        const notice = await saveRow(repo, next);
+        if (draftIsEmpty(draft)) throw new Error('记录不能留空；如果不再需要，可以删除这一条。');
+        const publish = await prepareRow(repo);
+        const next = await repo.editIfCurrent(base, draft, deviceIdRef.current);
+        if (!next) return base;
+        const notice = publish(next);
         markLocalChange();
         const active = readBackground(deviceIdRef.current);
         if (active?.entryId === id) {
@@ -546,7 +551,7 @@ export function useLifeLog() {
         return next;
       });
     },
-    [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]
+    [applyBackground, markLocalChange, notifyPeers, prepareRow, withWriteLock]
   );
 
   const removeExisting = useCallback(

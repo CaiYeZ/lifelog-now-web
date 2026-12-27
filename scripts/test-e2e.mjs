@@ -2442,6 +2442,43 @@ try {
   pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px；手机端今日页标题与其他页面一致');
 
   console.log('\n[15] 跨页同步与会话过期（模拟 Drive）');
+  const editContext = await browser.newContext();
+  const editor = await editContext.newPage();
+  const peerEditor = await editContext.newPage();
+  watch(editor, 'editor');
+  watch(peerEditor, 'peer-editor');
+  await editor.goto(BASE);
+  await editor.locator('#items-input').fill('并行编辑原文');
+  await editor.locator('.composer-card button[type="submit"]').click();
+  await editor.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+  const openEditor = async (tab, text) => {
+    await tab.locator('.agenda-row').click();
+    await tab.getByRole('button', { name: '修改', exact: true }).click();
+    await tab.locator('.edit-form textarea').first().fill(text);
+  };
+  for (const tab of [editor, peerEditor]) await tab.goto(BASE + '#/today');
+  await openEditor(editor, '尚未提交的草稿');
+  await openEditor(peerEditor, '另一页先保存');
+  await peerEditor.locator('.edit-form .primary-button').click();
+  await peerEditor.locator('.agenda-row').filter({ hasText: '另一页先保存' }).waitFor();
+  const editorDraft = editor.locator('.edit-form textarea').first();
+  await editor.locator('.edit-form .primary-button').click();
+  await editor.locator('.edit-form .form-error, .agenda-row').first().waitFor();
+  assert.equal(await editorDraft.count(), 1, '不能用旧表单覆盖新修订');
+  assert.equal(await editorDraft.inputValue(), '尚未提交的草稿');
+  assert.match(await editor.locator('.edit-form .form-error').innerText(), /已更新/);
+  await peerEditor.reload();
+  await peerEditor.locator('.agenda-row').filter({ hasText: '另一页先保存' }).click();
+  await peerEditor.getByRole('button', { name: '删除', exact: true }).click();
+  await peerEditor.locator('.danger-button').click();
+  await editor.locator('.edit-form').filter({ hasText: '已删除' }).waitFor();
+  assert.equal(await editorDraft.inputValue(), '尚未提交的草稿');
+  assert.equal(await editor.locator('.edit-form .primary-button').isDisabled(), true);
+  await editor.getByRole('button', { name: '取消修改' }).click();
+  await editor.locator('.empty-day').waitFor();
+  await editContext.close();
+  pass('另一页修改或删除后保留编辑草稿，不覆盖新版本或复活已删除记录');
+
   const syncContext = await browser.newContext();
   await syncContext.route('https://**/*', route => route.abort());
   const writer = await syncContext.newPage();

@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { changedRows, mergeCollections } from '../domain/merge';
+import { changedRows, editEntry, mergeCollections, sameRevision } from '../domain/merge';
 import { mergeLegacyDocuments } from '../domain/legacy';
-import type { Entry, LegacyDocument } from '../domain/types';
+import type { Entry, LegacyDocument, LogDraft } from '../domain/types';
 
 interface LifeLogSchema extends DBSchema {
   entries: {
@@ -44,6 +44,23 @@ export class LifeLogRepository {
 
   async put(entry: Entry): Promise<void> {
     await this.db.put('entries', entry);
+  }
+
+  // Keep the comparison and write atomic even when Web Locks are unavailable.
+  async editIfCurrent(base: Entry, draft: LogDraft, deviceId: string): Promise<Entry | null> {
+    const tx = this.db.transaction('entries', 'readwrite');
+    const current = await tx.store.get(base.id);
+    if (!current || current.deletedAt !== null) {
+      throw new Error('这条记录已删除。请先复制草稿，再取消修改。');
+    }
+    if (!sameRevision(base, current)) {
+      throw new Error('这条记录已更新。请先复制草稿，再取消修改并重新打开最新版。');
+    }
+    // A sync may have added history without changing the current revision.
+    const next = editEntry(current, draft, deviceId);
+    if (next === current) return null;
+    await Promise.all([tx.store.put(next), tx.done]);
+    return next;
   }
 
   async putMany(entries: Entry[]): Promise<void> {

@@ -160,7 +160,7 @@ export function DayPanel({
   /** Today: one scan-friendly agenda grouped by time of day. */
   agendaMode?: boolean;
 }) {
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBase, setEditBase] = useState<Entry | null>(null);
   const [editItems, setEditItems] = useState('');
   const [editNote, setEditNote] = useState('');
   const [editBackground, setEditBackground] = useState('');
@@ -174,7 +174,7 @@ export function DayPanel({
   const [collapsedPeriods, setCollapsedPeriods] = useState(() => new Set<string>());
 
   useEffect(() => {
-    setEditingId(null);
+    setEditBase(null);
     setConfirmDeleteId(null);
     setHistoryOpenId(null);
     setEditError(null);
@@ -200,6 +200,12 @@ export function DayPanel({
   );
   const canGoNext = dayKey < todayKey;
   const visibleDayEntries = dayEntries.slice(0, timelineLimit);
+  // Keep the form mounted if a peer deletes the row or pushes it beyond this page.
+  const pinned = editBase?.dayKey === dayKey ? editBase : null;
+  const editMissing = pinned && !dayEntries.some(entry => entry.id === pinned.id);
+  if (pinned && !visibleDayEntries.some(entry => entry.id === pinned.id)) {
+    visibleDayEntries.push(pinned);
+  }
 
   useEffect(() => {
     if (!focusEntryId) return;
@@ -244,7 +250,7 @@ export function DayPanel({
 
   const beginEdit = (entry: Entry) => {
     setHistoryOpenId(null);
-    setEditingId(entry.id);
+    setEditBase(entry);
     setEditItems(entry.items.join('\n'));
     setEditNote(entry.note);
     setEditBackground(entry.background ?? '');
@@ -255,9 +261,8 @@ export function DayPanel({
 
   const saveEdit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!editingId || working) return;
-    const original = dayEntries.find((entry) => entry.id === editingId);
-    if (!original) return;
+    const original = editBase;
+    if (!original || working || editMissing) return;
     const draft = cleanDraft({
       mode: original.mode,
       items: parseItems(editItems),
@@ -273,8 +278,8 @@ export function DayPanel({
     setWorking(true);
     setEditError(null);
     try {
-      await api.editExisting(editingId, draft);
-      setEditingId(null);
+      await api.editExisting(original, draft);
+      setEditBase(null);
       showToast('文字已更新，原来的记录时刻没有改变。');
     } catch (error) {
       setEditError(error instanceof Error ? error.message : String(error));
@@ -287,7 +292,7 @@ export function DayPanel({
     if (working) return;
     setWorking(true);
     try {
-      await api.editExisting(entry.id, {
+      await api.editExisting(entry, {
         mode: entry.mode,
         items: [...revision.items],
         note: revision.note,
@@ -485,17 +490,17 @@ export function DayPanel({
       {legacyDocument && dayEntries.length > 0 && (
         <div className="records-divider"><span>新版记录</span></div>
       )}
-      {dayEntries.length === 0 && !legacyDocument ? (
+      {visibleDayEntries.length === 0 && !legacyDocument ? (
         <div className="empty-day">
           <Feather size={32} strokeWidth={1.5} aria-hidden="true" />
           <h3>这一页还空着</h3>
           <p>{dayKey === todayKey ? '日子还没有写完。回到「落笔」，记下第一件小事。' : '这一天没有留下记录。空白的日子，也可以只是被好好地过完。'}</p>
         </div>
-      ) : dayEntries.length > 0 ? (
+      ) : visibleDayEntries.length > 0 ? (
         <div>
             <ol className="timeline">
             {visibleDayEntries.map((entry) => {
-            const isEditing = editingId === entry.id;
+            const isEditing = editBase?.id === entry.id;
             const previousLocation = previousLocationById.get(entry.id) ?? null;
             const agendaOpen = agendaMode && agendaOpenId === entry.id;
             const periodHeading = agendaMode ? agendaPeriodById.get(entry.id) : undefined;
@@ -538,7 +543,7 @@ export function DayPanel({
                           <span className="edit-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</span>
                           <ModeBadge mode={entry.mode} />
                         </div>
-                        <button type="button" className="round-icon-button subtle" onClick={() => setEditingId(null)} aria-label="取消修改">
+                        <button type="button" className="round-icon-button subtle" onClick={() => setEditBase(null)} aria-label="取消修改">
                           <X size={17} />
                         </button>
                       </div>
@@ -575,10 +580,12 @@ export function DayPanel({
                         onChange={(event) => setEditNote(event.target.value)}
                         placeholder="可选"
                       />
-                      {editError && <p className="form-error" role="alert">{editError}</p>}
+                      {editMissing ? (
+                        <p className="form-error" role="alert">这条记录已删除或已移出当天。请先复制草稿，再取消修改。</p>
+                      ) : editError && <p className="form-error" role="alert">{editError}</p>}
                       <div className="edit-actions">
-                        <button type="button" className="soft-button" onClick={() => setEditingId(null)}>取消</button>
-                        <button type="submit" className="primary-button compact-button" disabled={working}>
+                        <button type="button" className="soft-button" onClick={() => setEditBase(null)}>取消</button>
+                        <button type="submit" className="primary-button compact-button" disabled={working || !!editMissing}>
                           <Check size={17} /> {working ? '保存中…' : '保存修改'}
                         </button>
                       </div>

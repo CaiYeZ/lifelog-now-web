@@ -10,7 +10,7 @@ export interface MergeResult {
   conflicts: number;
 }
 
-function sameRevision(a: RevisionSnapshot, b: RevisionSnapshot): boolean {
+export function sameRevision(a: RevisionSnapshot, b: RevisionSnapshot): boolean {
   return a.rev === b.rev && a.updatedAt === b.updatedAt && a.updatedBy === b.updatedBy &&
     a.backgroundKind === b.backgroundKind && contentEqual(a, b);
 }

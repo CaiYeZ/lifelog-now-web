@@ -43,6 +43,36 @@ function make(text: string) {
 }
 
 describe('IndexedDB repository', () => {
+  it('rejects a stale draft after a Drive merge, including equal revision numbers', async () => {
+    const repo = await LifeLogRepository.open('sync-edit-' + crypto.randomUUID());
+    opened.push(repo);
+    const original = make('打开编辑');
+    await repo.put(original);
+    const remote = { ...original, updatedBy: 'remote', updatedAt: original.updatedAt + 1, items: ['同步更新'] };
+    await repo.mergeSnapshot([remote], []);
+    const merged = await repo.get(original.id);
+    expect(merged?.items).toEqual(remote.items);
+    await expect(repo.editIfCurrent(original, make('旧草稿'), 'local')).rejects.toThrow('已更新');
+    expect(await repo.get(original.id)).toEqual(merged);
+  });
+
+  it('serializes simultaneous edits without Web Locks and refuses tombstones', async () => {
+    const repo = await LifeLogRepository.open('race-' + crypto.randomUUID());
+    opened.push(repo);
+    const original = make('初始');
+    await repo.put(original);
+    const results = await Promise.allSettled([
+      repo.editIfCurrent(original, make('先保存'), 'one'),
+      repo.editIfCurrent(original, make('后保存'), 'two')
+    ]);
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
+    const saved = (await repo.get(original.id))!;
+    expect(saved.items).toEqual(['先保存']);
+    expect(saved.history).toHaveLength(1);
+    await repo.put({ ...saved, deletedAt: Date.now() });
+    await expect(repo.editIfCurrent(saved, make('旧草稿'), 'two')).rejects.toThrow('已删除');
+  });
+
   it('rolls back queued entries when a manuscript cannot be cloned', async () => {
     const repo = await LifeLogRepository.open('lifelog-rollback-' + crypto.randomUUID());
     opened.push(repo);
