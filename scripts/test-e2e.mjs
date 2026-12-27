@@ -679,6 +679,26 @@ try {
   await desktopPage.locator('.side-nav-item').filter({ hasText: '设置' }).waitFor();
   await desktopPage.locator('input[type="file"]').setInputFiles(backupPath);
   await toast(desktopPage, '备份已合并：新增 7 条');
+  const readExportedEntries = async () => {
+    const [download] = await Promise.all([
+      desktopPage.waitForEvent('download'),
+      desktopPage.getByRole('button', { name: '导出 JSON' }).click()
+    ]);
+    return JSON.parse(fs.readFileSync(await download.path(), 'utf8')).entries;
+  };
+  const beforeInvalidImport = await readExportedEntries();
+  const brokenBackup = { ...backup, entries: [
+    { ...firstBackup, id: 'should-not-be-imported' },
+    { ...firstBackup, rev: 1e100 }
+  ] };
+  await desktopPage.locator('input[type="file"]').setInputFiles({
+    name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(brokenBackup))
+  });
+  await toast(desktopPage, '未导入');
+  await desktopPage.reload();
+  await desktopPage.locator('input[type="file"]').waitFor({ state: 'attached' });
+  assert.deepEqual(await readExportedEntries(), beforeInvalidImport);
+  pass('备份中后续记录修订号损坏时整份拒绝，刷新后导出既有记录完全一致');
   await desktopPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
   await desktopPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
   assert.equal(await desktopPage.evaluate(() => document.activeElement?.id), 'items-input');

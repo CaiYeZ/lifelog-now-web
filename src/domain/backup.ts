@@ -44,6 +44,14 @@ function finiteNumber(obj: Record<string, unknown>, key: string, positive = fals
   return value;
 }
 
+function timestamp(obj: Record<string, unknown>, key: string, positive = true): number {
+  const value = finiteNumber(obj, key, positive);
+  if (!Number.isFinite(new Date(value).getTime())) {
+    throw new InvalidBackupError(`字段 ${key} 超出有效日期范围`);
+  }
+  return value;
+}
+
 function nullableString(obj: Record<string, unknown>, key: string): string | null {
   const value = obj[key];
   if (value === null || value === undefined) return null;
@@ -62,10 +70,16 @@ function stringList(obj: Record<string, unknown>, key: string): string[] {
 function parseRevision(value: unknown): RevisionSnapshot {
   if (!isRecord(value)) throw new InvalidBackupError('记录版本格式错误');
   const rev = finiteNumber(value, 'rev', true);
-  if (!Number.isInteger(rev)) throw new InvalidBackupError('rev 必须是整数');
+  if (!Number.isSafeInteger(rev) || !Number.isSafeInteger(rev + 1)) {
+    throw new InvalidBackupError('rev 必须是可安全递增的正整数');
+  }
   const offsetMinutes = finiteNumber(value, 'offsetMinutes');
-  if (offsetMinutes < -840 || offsetMinutes > 840) {
-    throw new InvalidBackupError('时区偏移超出范围');
+  if (!Number.isInteger(offsetMinutes) || offsetMinutes < -840 || offsetMinutes > 840) {
+    throw new InvalidBackupError('时区偏移必须是 -840 到 840 之间的整数分钟');
+  }
+  const observedAt = timestamp(value, 'observedAt');
+  if (!Number.isFinite(new Date(observedAt - offsetMinutes * 60_000).getTime())) {
+    throw new InvalidBackupError('observedAt 换算到记录时区后超出有效日期范围');
   }
   const dayKey = requiredString(value, 'dayKey', 10);
   try {
@@ -77,7 +91,7 @@ function parseRevision(value: unknown): RevisionSnapshot {
   const deletedAt =
     value.deletedAt === null || value.deletedAt === undefined
       ? null
-      : finiteNumber(value, 'deletedAt');
+      : timestamp(value, 'deletedAt', false);
   const background =
     value.background === null || value.background === undefined
       ? null
@@ -87,9 +101,9 @@ function parseRevision(value: unknown): RevisionSnapshot {
   }
   return {
     rev,
-    updatedAt: finiteNumber(value, 'updatedAt', true),
+    updatedAt: timestamp(value, 'updatedAt'),
     updatedBy: requiredString(value, 'updatedBy', 200),
-    observedAt: finiteNumber(value, 'observedAt', true),
+    observedAt,
     offsetMinutes,
     dayKey,
     mode: value.mode,
@@ -111,7 +125,7 @@ function parseEntry(value: unknown): Entry {
   if (!isRecord(value)) throw new InvalidBackupError('日志条目格式错误');
   const id = requiredString(value, 'id', 200);
   const snapshot = parseRevision(value);
-  const createdAt = finiteNumber(value, 'createdAt', true);
+  const createdAt = timestamp(value, 'createdAt');
   const historyRaw = value.history ?? [];
   if (!Array.isArray(historyRaw)) throw new InvalidBackupError('history 必须是列表');
   return {
@@ -131,7 +145,7 @@ function parseLegacyRevision(value: unknown): LegacyRevision {
     content: normalizeLegacyContent(value.content),
     contentHash: requiredString(value, 'contentHash', 100),
     sourcePath: requiredString(value, 'sourcePath', 1000),
-    importedAt: finiteNumber(value, 'importedAt', true)
+    importedAt: timestamp(value, 'importedAt')
   };
 }
 
@@ -153,7 +167,7 @@ function parseLegacyDocument(value: unknown): LegacyDocument {
     deletedAt:
       value.deletedAt === null || value.deletedAt === undefined
         ? null
-        : finiteNumber(value, 'deletedAt', true)
+        : timestamp(value, 'deletedAt')
   };
 }
 
@@ -171,8 +185,8 @@ export function parseBackupFile(value: unknown): BackupFile {
   }
   if (!Array.isArray(value.entries)) throw new InvalidBackupError('备份缺少 entries');
   const exportedAt =
-    typeof value.exportedAt === 'number' && Number.isFinite(value.exportedAt)
-      ? value.exportedAt
+    typeof value.exportedAt === 'number'
+      ? timestamp(value, 'exportedAt', false)
       : Date.now();
   const preferences = value.preferences === undefined
     ? undefined
@@ -205,8 +219,8 @@ export function parseSyncSnapshot(value: unknown): SyncSnapshot {
     deviceId,
     deviceName: deviceName || null,
     generatedAt:
-      typeof value.generatedAt === 'number' && Number.isFinite(value.generatedAt)
-        ? value.generatedAt
+      typeof value.generatedAt === 'number'
+        ? timestamp(value, 'generatedAt', false)
         : Date.now(),
     entries: value.entries.map(parseEntry),
     legacyDocuments: parseLegacyDocuments(value)

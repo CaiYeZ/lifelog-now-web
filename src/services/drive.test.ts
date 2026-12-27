@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { makeSyncSnapshot } from '../domain/backup';
 import { createEntry } from '../domain/entries';
 import { createLegacyDocument } from '../domain/legacy';
 import { editEntry } from '../domain/merge';
@@ -210,6 +211,20 @@ describe('device-snapshot synchronization', () => {
     expect(result.uploaded).toBe(true);
     expect(result.warnings).toHaveLength(1);
     expect(result.entries[0].items).toEqual(['本机仍可同步']);
+  });
+
+  it('discards the entire corrupt peer snapshot and never overwrites a corrupt local snapshot', async () => {
+    const remote = new MemoryRemote();
+    const local = make('local', '本机原文');
+    const rows = [make('first', '不可部分导入'), { ...local, rev: 1e100 }];
+    remote.files.set(snapshotName('B'), { id: 'peer', content: JSON.stringify(makeSyncSnapshot(rows, 'B')) });
+    const result = await synchronizeSnapshots([local], 'A', remote);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.entries).toEqual([local]);
+    const content = JSON.stringify(makeSyncSnapshot(rows, 'A'));
+    remote.files.set(snapshotName('A'), { id: 'own', content });
+    await expect(synchronizeSnapshots([local], 'A', remote)).rejects.toThrow('已停止以免覆盖');
+    expect(remote.files.get(snapshotName('A'))?.content).toBe(content);
   });
 
   it('refuses to overwrite this device’s own corrupt snapshot', async () => {

@@ -26,6 +26,34 @@ function sample() {
 }
 
 describe('backup validation', () => {
+  it.each([
+    { rev: 1e100 }, { rev: Number.MAX_SAFE_INTEGER }, { createdAt: 1e100 },
+    { updatedAt: 1e100 }, { deletedAt: -1e100 }, { observedAt: 1e100 },
+    { offsetMinutes: 0.5 }, { offsetMinutes: 841 },
+    { observedAt: 8_640_000_000_000_000, offsetMinutes: -1 }
+  ])('rejects invalid numeric fields %j in both formats', patch => {
+    const entry = { ...sample(), ...patch };
+    expect(() => parseBackupFile(makeBackupFile([entry]))).toThrow(InvalidBackupError);
+    expect(() => parseSyncSnapshot(makeSyncSnapshot([entry], 'A'))).toThrow(InvalidBackupError);
+  });
+
+  it('validates historical revisions, manuscript dates and file timestamps', () => {
+    const entry = sample();
+    entry.history.push({ ...snapshotOf(entry), rev: 1e100 });
+    expect(() => parseBackupFile(makeBackupFile([entry]))).toThrow(/rev/);
+    const doc = createLegacyDocument({ dayKey: entry.dayKey, sourcePath: 'day.md', content: '原稿' });
+    expect(() => parseBackupFile(makeBackupFile([], 123, [{ ...doc, importedAt: 1e100 }]))).toThrow(/importedAt/);
+    expect(() => parseBackupFile(makeBackupFile([], 1e100))).toThrow(/exportedAt/);
+    expect(() => parseSyncSnapshot(makeSyncSnapshot([], 'A', 1e100))).toThrow(/generatedAt/);
+  });
+
+  it('keeps v1 defaults, short test timestamps and whole-minute zone boundaries', () => {
+    const entries = [-840, 345, 840].map(offsetMinutes => ({ ...sample(), observedAt: 1, offsetMinutes }));
+    const backup = { ...makeBackupFile(entries), exportedAt: undefined, legacyDocuments: undefined };
+    expect(parseBackupFile(backup).entries.map(row => row.offsetMinutes)).toEqual([-840, 345, 840]);
+    expect(parseSyncSnapshot({ ...makeSyncSnapshot(entries, 'A'), generatedAt: undefined }).entries).toHaveLength(3);
+  });
+
   it('round-trips a full backup including history', () => {
     const entry = sample();
     entry.history.push({ ...snapshotOf(entry), rev: 1 });
