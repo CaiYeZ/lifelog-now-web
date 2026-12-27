@@ -19,6 +19,27 @@ function seed(id = 'shared'): Entry {
 }
 
 describe('local revision model', () => {
+  it('reuses an unchanged entry but merges any differences in its history', () => {
+    const entry = editEntry(seed(), { ...baseDraft, note: '现稿' }, 'A', 2000);
+    const copy = JSON.parse(JSON.stringify(entry));
+    expect(mergeCollections([entry], [copy]).entries[0]).toBe(entry);
+    copy.history[0].note = '另一台设备的旧稿';
+    const merged = mergeCollections([entry], [copy]);
+    expect(merged.entries[0].history).toHaveLength(2);
+    expect(merged.changes.updated).toBe(1);
+    expect(mergeCollections([copy], [entry]).entries).toEqual(merged.entries);
+    expect(mergeCollections(merged.entries, [copy]).changedLocal).toBe(false);
+  });
+
+  it('deduplicates equivalent history with different property order', () => {
+    const entry = editEntry(seed(), { ...baseDraft, note: '新稿' }, 'A', 2000);
+    const copy = structuredClone(entry);
+    const { note, ...rest } = copy.history[0];
+    copy.history[0] = { note, ...rest };
+    copy.history.push(entry.history[0]);
+    expect(mergeEntry(entry, copy).entry.history).toHaveLength(1);
+  });
+
   it('increments revision and keeps the original observation as history', () => {
     const original = seed();
     const edited = editEntry(original, { ...baseDraft, items: ['改后的剧'] }, 'A', 2000);

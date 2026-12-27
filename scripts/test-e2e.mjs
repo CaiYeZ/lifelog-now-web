@@ -1926,6 +1926,18 @@ try {
   await desktopPage.locator('.empty-day').waitFor();
   assert.equal(await desktopPage.locator('.legacy-document').count(), 0);
   pass('历史原稿可以二次确认后删除，删除后当天恢复为空页，刷新不会重新出现');
+  await desktopPage.goto(`${BASE}#/settings`);
+  const [afterDelete] = await Promise.all([
+    desktopPage.waitForEvent('download'),
+    desktopPage.getByRole('button', { name: '导出 JSON' }).click()
+  ]);
+  const savedBackup = JSON.parse(fs.readFileSync(await afterDelete.path(), 'utf8'));
+  const tombstone = savedBackup.legacyDocuments.find(doc => doc.dayKey === '2026-12-24');
+  assert.ok(tombstone?.deletedAt > legacyTimestamp);
+  assert.equal(tombstone.content, legacyContent);
+  await desktopPage.goto(`${BASE}#/today/2026-12-24`);
+  await desktopPage.locator('.empty-day').waitFor();
+  pass('完整备份保留已删除原稿及删除标记，界面继续隐藏原稿');
 
   console.log('\n[9] 同一浏览器两个标签页');
   const peerPage = await desktop.newPage();
@@ -2428,6 +2440,97 @@ try {
 
   await desktopPage.setViewportSize({ width: 1440, height: 1000 });
   pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px；手机端今日页标题与其他页面一致');
+
+  console.log('\n[15] 跨页同步与会话过期（模拟 Drive）');
+  const syncContext = await browser.newContext();
+  await syncContext.route('https://**/*', route => route.abort());
+  const writer = await syncContext.newPage();
+  watch(writer, 'sync-writer');
+  await writer.goto(BASE);
+  await writer.evaluate(() => {
+    localStorage.setItem('lifelog.settings.v1', JSON.stringify({
+      googleClientId: 'test-client', syncEveryRecords: 10
+    }));
+  });
+  await writer.reload();
+  const writeLocal = async text => {
+    await writer.locator('#items-input').fill(text);
+    await writer.locator('.composer-card button[type="submit"]').click();
+    await writer.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+  };
+  await writeLocal('同步前');
+  const syncTab = await syncContext.newPage();
+  watch(syncTab, 'sync-reader');
+  await syncTab.addInitScript(() => {
+    sessionStorage.setItem('lifelog.driveToken.v1', JSON.stringify({
+      clientId: 'test-client', accessToken: 'mock', expiresAt: Date.now() + 3600000
+    }));
+    const fetchLocal = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (!String(url).startsWith('https://www.googleapis.com/')) return fetchLocal(url, init);
+      if (String(url).includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+      if (!String(url).includes('/upload/')) return Response.json({ files: [] });
+      if (window.expireNext) return Response.json({ error: { message: 'expired' } }, { status: 401 });
+      window.uploadBody = init.body;
+      await new Promise(resolve => { window.finishUpload = resolve; });
+      return Response.json({ id: 'snapshot' });
+    };
+  });
+  await syncTab.goto(`${BASE}#/settings`);
+  const syncNow = syncTab.locator('.settings-view button').filter({ hasText: '立即同步' });
+  await syncNow.click();
+  await syncTab.waitForFunction(() => Boolean(window.finishUpload));
+  assert.match(await syncTab.evaluate(() => window.uploadBody), /同步前/);
+  await writeLocal('上传期间');
+  await syncTab.evaluate(() => window.finishUpload());
+  await syncTab.locator('.sync-cadence-status').filter({ hasText: '1 / 10' }).waitFor();
+  await writeLocal('上传之后');
+  await syncTab.locator('.sync-cadence-status').filter({ hasText: '2 / 10' }).waitFor();
+  pass('上传期间另一个标签页的新记录保留待同步状态，后续保存不会重复累加已上传批次');
+  await syncTab.evaluate(() => { window.expireNext = true; });
+  await syncNow.click();
+  await syncTab.locator('.settings-view button').filter({ hasText: '连接 Drive 并同步' }).waitFor();
+  assert.equal(await syncTab.evaluate(() => sessionStorage.getItem('lifelog.driveToken.v1')), null);
+  assert.equal(await writer.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1')), '2');
+  await syncTab.evaluate(() => new Promise(ready => {
+    void navigator.locks.request('lifelog-write', () => new Promise(release => {
+      window.releaseWrite = release;
+      ready(true);
+    }));
+  }));
+  await writer.locator('#items-input').fill('已经提交的一笔');
+  await writer.locator('.composer-card button[type="submit"]').click();
+  await writer.locator('#items-input').fill('保存期间写的新草稿');
+  await syncTab.evaluate(() => window.releaseWrite());
+  await writer.waitForFunction(() => !document.querySelector('.composer-card button[type="submit"]')?.disabled);
+  assert.equal(await writer.locator('#items-input').inputValue(), '保存期间写的新草稿');
+  await writer.reload();
+  await writer.locator('#items-input').waitFor();
+  assert.equal(await writer.locator('#items-input').inputValue(), '保存期间写的新草稿');
+  pass('另一页占用写锁时继续输入，已提交记录保存后新草稿仍可刷新恢复');
+  await writer.evaluate(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'lifelog.composerDraft.v1') throw new DOMException('quota', 'QuotaExceededError');
+      original.call(this, key, value);
+    };
+    window.restoreStorage = () => { Storage.prototype.setItem = original; };
+  });
+  await writer.locator('#items-input').fill('存储空间不足时的内容');
+  await writer.getByText('草稿自动保存失败', { exact: false }).waitFor();
+  assert.equal(await writer.locator('#items-input').inputValue(), '存储空间不足时的内容');
+  await writer.evaluate(() => window.restoreStorage());
+  await writer.locator('#items-input').fill('继续输入后恢复');
+  await writer.getByText('草稿自动保存失败', { exact: false }).waitFor({ state: 'detached' });
+  await writer.evaluate(() => localStorage.setItem('lifelog.settings.v1', JSON.stringify({
+    deviceName: 5, driveFolderName: null, googleClientId: [], lastSyncAt: {}
+  })));
+  await writer.reload();
+  await writer.locator('#items-input').waitFor();
+  assert.equal(await writer.locator('#items-input').inputValue(), '继续输入后恢复');
+  pass('草稿写入失败时保留输入并提示，空间恢复和配置异常后仍能打开页面并恢复新稿');
+  await syncContext.close();
+  pass('上传遇到 401 清除失效凭据、提示重新连接并保留待同步计数');
 
   assert.deepEqual(errors, [], `浏览器出现错误：\n${errors.join('\n')}`);
   pass('全程没有控制台错误或未捕获异常');

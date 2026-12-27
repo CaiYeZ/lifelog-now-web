@@ -87,6 +87,17 @@ function make(id: string, text: string, actor = 'A'): Entry {
 }
 
 describe('device-snapshot synchronization', () => {
+  it('propagates expired credentials during upload or peer download for reconnection', async () => {
+    const remote = new MemoryRemote();
+    const expired = new DriveRequestError('expired', 401);
+    remote.upload = async () => { throw expired; };
+    await expect(synchronizeSnapshots([], 'A', remote)).rejects.toBe(expired);
+    remote.files.set(snapshotName('B'), { id: 'peer', content: '' });
+    remote.download = async () => { throw expired; };
+    remote.upload = async () => { throw new Error('unexpected upload'); };
+    await expect(synchronizeSnapshots([], 'A', remote)).rejects.toBe(expired);
+  });
+
   it('uploads a device snapshot and lets another device pull it without a server', async () => {
     const remote = new MemoryRemote();
     const a = make('a', 'A 在手机上记的');

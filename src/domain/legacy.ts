@@ -273,38 +273,49 @@ export function legacyDayExcerpt(document: LegacyDocument): string {
   return `${countLegacyTimeBlocks(document.content)} 个时间块`;
 }
 
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareSource(a: LegacyRevision, b: LegacyRevision): number {
+  return compareText(a.contentHash, b.contentHash) ||
+    compareText(a.sourcePath, b.sourcePath) || compareText(a.content, b.content);
+}
+
 function mergeRevisions(
   current: LegacyDocument,
   incoming: LegacyDocument
 ): LegacyDocument {
-  if (
-    current.contentHash === incoming.contentHash &&
-    Boolean(current.deletedAt) === Boolean(incoming.deletedAt)
-  ) {
-    return current.importedAt >= incoming.importedAt ? current : incoming;
-  }
-  const incomingIsNewer =
-    incoming.importedAt !== current.importedAt
-      ? incoming.importedAt > current.importedAt
-      : Boolean(incoming.deletedAt) !== Boolean(current.deletedAt)
-        ? Boolean(incoming.deletedAt)
-        : incoming.contentHash >= current.contentHash;
-  const [newer, older] = incomingIsNewer
-    ? [incoming, current]
-    : [current, incoming];
-  const revisions = new Map<string, LegacyRevision>();
-  const candidates = [
-    ...newer.history,
-    ...older.history,
-    ...(older.contentHash === newer.contentHash ? [] : [snapshotOf(older)])
-  ];
+  const order = current.importedAt - incoming.importedAt ||
+    Number(Boolean(current.deletedAt)) - Number(Boolean(incoming.deletedAt)) ||
+    (current.deletedAt ?? 0) - (incoming.deletedAt ?? 0) ||
+    compareSource(current, incoming);
+  const [newer, older] = order >= 0 ? [current, incoming] : [incoming, current];
+  // Equal current text does not imply the devices share all older drafts.
+  const sameText = older.content === newer.content;
+  if (sameText && !older.history.length) return newer;
+
+  const byPath = new Map<string, Map<string, LegacyRevision>>();
+  const candidates = [...newer.history, ...older.history];
+  if (!sameText) candidates.push(snapshotOf(older));
   for (const revision of candidates) {
-    revisions.set(`${revision.contentHash}:${revision.sourcePath}`, revision);
+    let versions = byPath.get(revision.sourcePath);
+    if (!versions) {
+      versions = new Map();
+      byPath.set(revision.sourcePath, versions);
+    }
+    const previous = versions.get(revision.content);
+    if (!previous || revision.importedAt < previous.importedAt) {
+      versions.set(revision.content, revision);
+    }
   }
-  return {
-    ...newer,
-    history: [...revisions.values()].sort((a, b) => a.importedAt - b.importedAt)
-  };
+  const history = [...byPath.values()].flatMap(versions => [...versions.values()]).sort(
+    (a, b) => a.importedAt - b.importedAt || compareSource(a, b)
+  );
+  if (history.length === newer.history.length && history.every((item, i) => item === newer.history[i])) {
+    return newer;
+  }
+  return { ...newer, history };
 }
 
 export function mergeLegacyDocuments(

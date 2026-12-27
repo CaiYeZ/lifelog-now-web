@@ -69,7 +69,7 @@ export async function synchronizeSnapshots(
     try {
       raw = await remote.download(file.id);
     } catch (error) {
-      if (file.name === ownName) throw error;
+      if (file.name === ownName || (error instanceof DriveRequestError && error.status === 401)) throw error;
       warnings.push(`${file.name} 读取失败，已跳过：${errorMessage(error)}`);
       continue;
     }
@@ -149,6 +149,8 @@ export async function synchronizeSnapshots(
       devices: deviceList
     };
   } catch (error) {
+    // Let the caller discard expired credentials, just as for list/download.
+    if (error instanceof DriveRequestError && error.status === 401) throw error;
     return {
       entries: merged,
       legacyDocuments: mergedLegacyDocuments,

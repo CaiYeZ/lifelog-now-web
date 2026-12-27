@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LifeLogRepository } from '../data/repository';
 import { parseBackupFile } from '../domain/backup';
 import { createEntry, draftIsEmpty } from '../domain/entries';
@@ -11,6 +11,7 @@ import { applyImportedPreferences } from '../domain/preferences';
 import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
   normalizeSyncEvery,
+  PENDING_SAVES_KEY,
   readPendingSaves,
   syncDue,
   writePendingSaves
@@ -39,6 +40,10 @@ const BACKGROUND_KEY = 'lifelog.activeBackground.v1';
 const TOKEN_KEY = 'lifelog.driveToken.v1';
 const WRITE_KEY = 'lifelog.lastEntryWrite';
 const DIRTY_KEY = 'lifelog.dirty.v1';
+
+function sharedPendingSaves(threshold: number): number {
+  return readPendingSaves(localStorage, localStorage.getItem(DIRTY_KEY) === '1' ? threshold : 0);
+}
 
 interface RowNotice {
   id: string;
@@ -110,8 +115,10 @@ function readSettings(): LocalSettings {
     if (!raw) return defaults;
     const saved = JSON.parse(raw) as Partial<LocalSettings>;
     return {
-      ...defaults,
-      ...saved,
+      deviceName: typeof saved.deviceName === 'string' ? saved.deviceName : defaults.deviceName,
+      driveFolderName: typeof saved.driveFolderName === 'string' ? saved.driveFolderName : defaults.driveFolderName,
+      googleClientId: typeof saved.googleClientId === 'string' ? saved.googleClientId : defaults.googleClientId,
+      lastSyncAt: typeof saved.lastSyncAt === 'number' && Number.isFinite(saved.lastSyncAt) ? saved.lastSyncAt : null,
       dayBoundaryHour:
         Number.isInteger(saved.dayBoundaryHour) &&
         saved.dayBoundaryHour! >= 0 &&
@@ -216,22 +223,17 @@ export function useLifeLog() {
   const repositoryRef = useRef<LifeLogRepository | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
-  const restoredTokenRef = useRef<string | null>(readSessionToken(settings.googleClientId));
+  const [initialToken] = useState(() => readSessionToken(settings.googleClientId));
   const [online, setOnline] = useState(() => navigator.onLine);
-  const [connected, setConnected] = useState(() => Boolean(restoredTokenRef.current));
+  const [connected, setConnected] = useState(() => Boolean(initialToken));
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
   const lastAutoPullRef = useRef(0);
-  const tokenRef = useRef<string | null>(restoredTokenRef.current);
+  const tokenRef = useRef<string | null>(initialToken);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncWarnings, setSyncWarnings] = useState<string[]>([]);
   const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
-  const [pendingSaves, setPendingSavesState] = useState(() =>
-    readPendingSaves(
-      localStorage,
-      localStorage.getItem(DIRTY_KEY) === '1' ? settings.syncEveryRecords : 0
-    )
-  );
+  const [pendingSaves, setPendingSavesState] = useState(() => sharedPendingSaves(settings.syncEveryRecords));
   const pendingSavesRef = useRef(pendingSaves);
   const [dirty, setDirtyState] = useState(
     () => localStorage.getItem(DIRTY_KEY) === '1' || pendingSaves > 0
@@ -294,25 +296,32 @@ export function useLifeLog() {
     return clean;
   }, []);
 
-  /**
-   * Count local saves across tabs: localStorage is shared, so always take the
-   * larger of the stored value and the in-memory one before adding.
-   */
-  const addPendingSaves = useCallback(
-    (savedRecords: number) => {
-      const increment = Math.max(1, Number.isFinite(savedRecords) ? Math.floor(savedRecords) : 1);
-      const stored = readPendingSaves(localStorage);
-      return setPendingSaves(Math.max(stored, pendingSavesRef.current) + increment);
-    },
-    [setPendingSaves]
-  );
+  const refreshPending = useCallback(() => {
+    const count = sharedPendingSaves(settingsRef.current.syncEveryRecords);
+    pendingSavesRef.current = count;
+    setPendingSavesState(count);
+    setDirtyState(count > 0 || localStorage.getItem(DIRTY_KEY) === '1');
+  }, []);
+
+  useEffect(() => {
+    // A successful upload in another tab may clear the counter without a row change.
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === PENDING_SAVES_KEY || event.key === DIRTY_KEY)) {
+        refreshPending();
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [refreshPending]);
 
   const markLocalChange = useCallback((savedRecords = 1) => {
     localVersionRef.current += 1;
     setLocalVersion(localVersionRef.current);
-    addPendingSaves(savedRecords);
+    // Called inside the write lock. A stale tab must not revive an uploaded batch.
+    const stored = sharedPendingSaves(settingsRef.current.syncEveryRecords);
+    setPendingSaves(stored + Math.max(1, savedRecords));
     setDirtyFlag(true);
-  }, [addPendingSaves, setDirtyFlag]);
+  }, [setPendingSaves, setDirtyFlag]);
 
   const applyBackground = useCallback(
     (next: ActiveBackground | null) => {
@@ -379,18 +388,12 @@ export function useLifeLog() {
       const storedBackground = readBackground(deviceIdRef.current);
       activeBackgroundRef.current = storedBackground;
       setActiveBackground(storedBackground);
-      // Pick up saves counted by another tab so its threshold is not overwritten.
-      const storedPending = readPendingSaves(
-        localStorage,
-        localStorage.getItem(DIRTY_KEY) === '1' ? settingsRef.current.syncEveryRecords : 0
-      );
-      pendingSavesRef.current = storedPending;
-      setPendingSavesState(storedPending);
+      refreshPending();
     } catch {
       // A failed refresh never erases what is already on screen; the next
       // successful mutation or reload will read the database again.
     }
-  }, [applyEntries, applyLegacyDocuments]);
+  }, [applyEntries, applyLegacyDocuments, refreshPending]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -424,7 +427,11 @@ export function useLifeLog() {
     if ('syncEveryRecords' in patch) {
       patch = { ...patch, syncEveryRecords: normalizeSyncEvery(patch.syncEveryRecords) };
     }
-    if ('googleClientId' in patch || 'driveFolderName' in patch) {
+    // Preserve settings saved in another tab and invalidate stale credentials.
+    const next = { ...readSettings(), ...patch };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    if (next.googleClientId !== settingsRef.current.googleClientId ||
+        next.driveFolderName !== settingsRef.current.driveFolderName) {
       tokenRef.current = null;
       try {
         sessionStorage.removeItem(TOKEN_KEY);
@@ -434,12 +441,8 @@ export function useLifeLog() {
       setConnected(false);
       setSyncError(null);
     }
-    setSettings((previous) => {
-      const next = { ...previous, ...patch };
-      settingsRef.current = next;
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-      return next;
-    });
+    settingsRef.current = next;
+    setSettings(next);
   }, []);
 
   const addEntry = useCallback(
@@ -682,8 +685,7 @@ export function useLifeLog() {
     setSyncing(true);
     setSyncError(null);
     setSyncWarnings([]);
-    const startVersion = localVersionRef.current;
-    const startPendingSaves = readPendingSaves(localStorage);
+    const startPendingSaves = sharedPendingSaves(settingsRef.current.syncEveryRecords);
     try {
       let token = tokenRef.current;
       if (!token) {
@@ -733,9 +735,12 @@ export function useLifeLog() {
       // Everything uploaded is aligned with Drive. Saves made while this sync
       // was running stay pending, so they can trigger the next sync at the
       // configured frequency.
-      const remaining = Math.max(0, readPendingSaves(localStorage) - startPendingSaves);
-      setPendingSaves(remaining);
-      if (localVersionRef.current === startVersion && remaining === 0) setDirtyFlag(false);
+      await withWriteLock(async () => {
+        const count = sharedPendingSaves(settingsRef.current.syncEveryRecords);
+        const remaining = Math.max(0, count - startPendingSaves);
+        setPendingSaves(remaining);
+        setDirtyFlag(remaining > 0);
+      });
       failedAutoSyncRef.current = null;
       setLastSyncSummary(
         `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`
@@ -818,9 +823,14 @@ export function useLifeLog() {
     };
   }, [connected, online, ready, syncWithDrive]);
 
+  const visibleLegacyDocuments = useMemo(
+    () => legacyDocuments.filter((document) => !document.deletedAt),
+    [legacyDocuments]
+  );
+
   return {
     entries,
-    legacyDocuments: legacyDocuments.filter((document) => !document.deletedAt),
+    legacyDocuments: visibleLegacyDocuments,
     allLegacyDocuments: legacyDocuments,
     ready,
     storageError,

@@ -88,7 +88,7 @@ export function SettingsView({
   const driveDirty =
     clientId.trim() !== settings.googleClientId.trim() ||
     (folderName.trim() || 'Lifelog 同步') !== settings.driveFolderName;
-  const hasRecords = api.entries.length > 0 || api.legacyDocuments.length > 0;
+  const hasRecords = api.entries.length > 0 || api.allLegacyDocuments.length > 0;
   const backupStale =
     !settings.lastBackupAt || Date.now() - settings.lastBackupAt > 30 * 86_400_000;
   const parsedSyncEvery = Number(syncEveryText.trim());
@@ -164,19 +164,19 @@ export function SettingsView({
   };
 
   const exportBackup = () => {
-    if (!api.entries.length && !api.legacyDocuments.length) {
+    if (!hasRecords) {
       showToast('本机还没有可备份的记录。', 'info');
       return;
     }
     const backup = makeBackupFile(
       api.entries,
       Date.now(),
-      api.legacyDocuments,
+      api.allLegacyDocuments,
       readPortablePreferences()
     );
     downloadBackup(backup, currentDayKey(new Date(), 0));
     api.updateSettings({ lastBackupAt: Date.now() });
-    showToast(`已导出 ${api.entries.length} 条记录、${api.legacyDocuments.length} 份历史原稿的完整备份。`);
+    showToast(`已导出 ${backup.entries.length} 条记录、${backup.legacyDocuments.length} 份历史原稿的完整备份。`);
   };
 
   const importBackup = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -675,7 +675,7 @@ export function SettingsView({
             <div className="backup-block">
               <div className="backup-title">
                 <span className="settings-icon small icon-terracotta"><Download size={17} /></span>
-                <div><strong>完整备份</strong><small>全部记录、历史版本、历史原稿与快捷偏好，可重新导入</small></div>
+                <div><strong>完整备份</strong><small>记录、原稿、历史版本与快捷偏好，含已删除内容和删除标记</small></div>
               </div>
               <div className="backup-actions">
                 <button type="button" className="soft-button" onClick={exportBackup}>

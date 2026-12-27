@@ -10,6 +10,21 @@ import {
 const SAMPLE = '@某地\n\n**08:00 截止**\n\n- 买@[商品](https://example.com)\n\n> 原文保留\n';
 
 describe('read-only legacy manuscripts', () => {
+  it('unites different histories even when both devices have the same current text', () => {
+    const file = { dayKey: '2026-12-24', sourcePath: '2026-12-24.md', content: SAMPLE };
+    function branch(content: string) {
+      const first = planLegacyImport([], [{ ...file, content }], 100);
+      return planLegacyImport(first.next, [file], 200).next;
+    }
+    const a = branch('甲');
+    const b = branch('乙');
+    const result = mergeLegacyDocuments(a, b);
+    expect(result.changedLocal).toBe(true);
+    expect(result.documents[0].history.map(row => row.content).sort()).toEqual(['乙', '甲']);
+    expect(mergeLegacyDocuments(b, a).documents).toEqual(result.documents);
+    expect(mergeLegacyDocuments(result.documents, b).changedLocal).toBe(false);
+  });
+
   it('plans additions idempotently and keeps the previous revision when source text changes', () => {
     const first = planLegacyImport([], [
       { dayKey: '2026-12-24', sourcePath: '2026-12/2026-12-24.md', content: SAMPLE.replace(/\n/g, '\r\n') }

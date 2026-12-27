@@ -10,8 +10,25 @@ export interface MergeResult {
   conflicts: number;
 }
 
-function revisionKey(revision: RevisionSnapshot): string {
-  return JSON.stringify(revision);
+function sameRevision(a: RevisionSnapshot, b: RevisionSnapshot): boolean {
+  return a.rev === b.rev && a.updatedAt === b.updatedAt && a.updatedBy === b.updatedBy &&
+    a.backgroundKind === b.backgroundKind && contentEqual(a, b);
+}
+
+function historyOrder(a: RevisionSnapshot, b: RevisionSnapshot): number {
+  return a.rev - b.rev || a.updatedAt - b.updatedAt ||
+    (a.updatedBy < b.updatedBy ? -1 : a.updatedBy > b.updatedBy ? 1 : 0);
+}
+
+function identicalEntry(a: Entry, b: Entry): boolean {
+  if (a.createdAt !== b.createdAt || a.history.length !== b.history.length || !sameRevision(a, b)) {
+    return false;
+  }
+  // Ties, duplicate revisions and unsorted imports still need canonicalisation.
+  return a.history.every((revision, i) =>
+    (i === 0 || historyOrder(a.history[i - 1], revision) < 0) &&
+    sameRevision(revision, b.history[i])
+  );
 }
 
 function canonicalValue(value: unknown): unknown {
@@ -47,14 +64,10 @@ function compareRevisions(a: RevisionSnapshot, b: RevisionSnapshot): number {
 function deterministicHistory(history: RevisionSnapshot[]): RevisionSnapshot[] {
   const byKey = new Map<string, RevisionSnapshot>();
   for (const revision of history) {
-    const key = revisionKey(revision);
-    if (!byKey.has(key)) byKey.set(key, snapshotOf(revision));
+    const snapshot = snapshotOf(revision);
+    byKey.set(JSON.stringify(snapshot), snapshot);
   }
-  return [...byKey.values()].sort((a, b) => {
-    if (a.rev !== b.rev) return a.rev - b.rev;
-    if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
-    return a.updatedBy < b.updatedBy ? -1 : a.updatedBy > b.updatedBy ? 1 : 0;
-  });
+  return [...byKey.values()].sort((a, b) => historyOrder(a, b) || compareRevisions(a, b));
 }
 
 /**
@@ -64,6 +77,7 @@ function deterministicHistory(history: RevisionSnapshot[]): RevisionSnapshot[] {
  */
 export function mergeEntry(a: Entry, b: Entry): { entry: Entry; conflict: boolean } {
   if (a.id !== b.id) throw new Error('cannot merge different entry ids');
+  if (identicalEntry(a, b)) return { entry: a, conflict: false };
   const sameContent = contentEqual(a, b);
   const conflict = a.rev === b.rev && !sameContent;
   const winner = compareRevisions(a, b) >= 0 ? a : b;

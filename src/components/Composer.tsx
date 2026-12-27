@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -157,6 +158,12 @@ export function Composer({
   const [locationOpen, setLocationOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const draftVersion = useRef(0);
+  const lastStoredDraft = useRef<string | null>(null);
+  const [draftWriteFailed, setDraftWriteFailed] = useState(false);
+  useLayoutEffect(() => {
+    draftVersion.current++;
+  }, [attachCurrent, background, backgroundKind, itemsText, location, mode, note]);
   const itemsInputRef = useRef<HTMLTextAreaElement>(null);
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const [linkHelper, setLinkHelper] = useState<LinkHelperState | null>(null);
@@ -353,13 +360,19 @@ export function Composer({
       (mode === 'now' && Boolean(background.trim())) ||
       mode !== 'cutoff' ||
       location.trim() !== savedLocation.trim();
-    if (hasDraft) {
-      localStorage.setItem(
-        COMPOSER_DRAFT_KEY,
-        JSON.stringify({ mode, itemsText, background, backgroundKind, attachCurrent, note, location })
-      );
-    } else {
-      localStorage.removeItem(COMPOSER_DRAFT_KEY);
+    try {
+      if (hasDraft) {
+        const serialized = JSON.stringify({ mode, itemsText, background, backgroundKind, attachCurrent, note, location });
+        localStorage.setItem(COMPOSER_DRAFT_KEY, serialized);
+        lastStoredDraft.current = serialized;
+      } else if (lastStoredDraft.current === localStorage.getItem(COMPOSER_DRAFT_KEY)) {
+        // A different tab may have begun another draft while this save waited.
+        localStorage.removeItem(COMPOSER_DRAFT_KEY);
+        lastStoredDraft.current = null;
+      }
+      setDraftWriteFailed(false);
+    } catch {
+      setDraftWriteFailed(true);
     }
   }, [attachCurrent, background, backgroundKind, itemsText, location, mode, note]);
 
@@ -753,12 +766,26 @@ export function Composer({
     }
     setSaving(true);
     setFormError(null);
+    const submittedVersion = draftVersion.current;
     try {
       const entry = await api.addEntry(draft);
-      if (draft.location) localStorage.setItem(LAST_LOCATION_KEY, draft.location);
+      // A preference write failure must not turn a committed entry into a retry.
+      if (draft.location) {
+        try {
+          localStorage.setItem(LAST_LOCATION_KEY, draft.location);
+        } catch {
+          // The location remains part of the saved entry.
+        }
+      }
       const stamp = formatClock(entry.observedAt, entry.offsetMinutes);
       const where = api.online ? '已保存在本机' : '当前离线，已保存在本机';
       showToast(`${stamp} ${MODE_LABEL[entry.mode]} · ${where}`);
+      // A write can queue behind an import in another tab. Keep anything
+      // typed while waiting, including a new mode, note, or location.
+      if (draftVersion.current !== submittedVersion) {
+        onSaved(entry.dayKey);
+        return;
+      }
       setItemsText('');
       setNote('');
       setAttachCurrent(false);
@@ -1486,6 +1513,9 @@ export function Composer({
           </div>
           {renderLinkHelper('note')}
 
+          {draftWriteFailed && (
+            <p className="form-error" role="alert">草稿自动保存失败，请先复制内容再刷新或离开页面。</p>
+          )}
           {formError && (
             <p id="composer-form-error" className="form-error" role="alert">{formError}</p>
           )}
@@ -1493,7 +1523,7 @@ export function Composer({
           <div className="composer-submit-row">
             <span className="submit-hint">
               <span className="hotkey-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 也可记下</span>
-              <span className="draft-saved-hint">草稿自动保留</span>
+              {!draftWriteFailed && <span className="draft-saved-hint">草稿自动保留</span>}
             </span>
             <button type="submit" className="primary-button" disabled={saving || Boolean(api.storageError)}>
               <span>{saving ? '正在落笔…' : `记下这一笔 · ${MODE_LABEL[mode]}`}</span>
