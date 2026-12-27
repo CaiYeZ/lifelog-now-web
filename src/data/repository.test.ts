@@ -43,6 +43,46 @@ function make(text: string) {
 }
 
 describe('IndexedDB repository', () => {
+  it('commits only one cutoff for concurrent stops and never recreates a deleted cutoff', async () => {
+    const name = 'stop-' + crypto.randomUUID();
+    const repo = await LifeLogRepository.open(name);
+    opened.push(repo);
+    const peer = await LifeLogRepository.open(name);
+    const source = { ...make('开始'), mode: 'now' as const, background: '音乐' };
+    const marker = { label: '音乐', kind: 'media' as const, entryId: source.id,
+      since: source.observedAt, offsetMinutes: source.offsetMinutes };
+    try {
+      await repo.put(source);
+      const stop = (db: LifeLogRepository) => db.finishBackground(marker, new Date(), source.dayKey, 'device');
+      const results = await Promise.all([stop(repo), stop(peer)]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const cutoff = results.find(row => row !== null)!;
+      expect(cutoff.items).toEqual(['结束背景播放：音乐']);
+      const deleted = await peer.deleteIfCurrent(cutoff, 'device');
+      expect(await stop(repo)).toBeNull();
+      expect(await repo.get(cutoff.id)).toEqual(deleted);
+      expect(await repo.all()).toHaveLength(2);
+    } finally {
+      peer.close();
+    }
+  });
+
+  it('checks the source revision in the stop transaction after edits or deletion', async () => {
+    const repo = await LifeLogRepository.open('source-' + crypto.randomUUID());
+    opened.push(repo);
+    for (const deleted of [true, false]) {
+      const source = { ...make('开始'), mode: 'now' as const, background: '原文' };
+      const marker = { label: '原文', entryId: source.id, kind: 'media' as const,
+        since: source.observedAt, offsetMinutes: source.offsetMinutes };
+      await repo.put(source);
+      if (deleted) await repo.deleteIfCurrent(source, 'peer');
+      else await repo.editIfCurrent(source, { ...source, background: '新标题' }, 'peer');
+      const cutoff = await repo.finishBackground(marker, new Date(), source.dayKey, 'device');
+      if (deleted) expect(cutoff).toBeNull();
+      else expect(cutoff?.items).toEqual(['结束背景播放：新标题']);
+    }
+  });
+
   it('rejects an outdated update even when the preview counts still match', async () => {
     const repo = await LifeLogRepository.open('preview-update-' + crypto.randomUUID());
     opened.push(repo);

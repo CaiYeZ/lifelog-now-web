@@ -2463,6 +2463,57 @@ try {
   pass('900px 与 390px 下两页与预览一致：落笔卡片/预览圆角 16px，成稿标题 22→20px，手机输入 14px、工具按钮 44px；设置卡片 16px 圆角、标题 18px、分区按钮 44px；手机端今日页标题与其他页面一致');
 
   console.log('\n[15] 跨页同步与会话过期（模拟 Drive）');
+  const activityContext = await browser.newContext();
+  await activityContext.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+  });
+  const activity = await activityContext.newPage();
+  watch(activity, 'activity');
+  await activity.goto(BASE);
+  await activity.locator('.mode-tab-now').click();
+  await activity.locator('.background-kind-tab').filter({ hasText: '正在等待' }).click();
+  await activity.locator('#background-input').fill('模拟等待');
+  await activity.locator('.composer-card button[type="submit"]').click();
+  await activity.locator('.background-dock-stop').waitFor();
+  await activity.evaluate(() => {
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function(key) {
+      if (key.startsWith('lifelog.activeBackground.v1')) throw new DOMException('模拟清除中断', 'InvalidStateError');
+      remove.call(this, key);
+    };
+  });
+  await activity.locator('.background-dock-stop').click();
+  await activity.locator('.background-dock').waitFor({state:'detached'});
+  await activity.goto(BASE + '#/today');
+  await activity.reload();
+  const ended = activity.locator('.timeline-item').filter({hasText:'结束等待：模拟等待'});
+  await ended.first().waitFor();
+  assert.equal(await ended.count(), 1);
+  assert.equal(await activity.locator('.background-dock-stop').count(), 0);
+  const activityPending = () => activity.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1'));
+  assert.equal(await activityPending(), '2');
+  await activity.goto(BASE);
+  await activity.locator('.mode-tab-now').click();
+  await activity.locator('#background-input').fill('模拟等待');
+  await activity.locator('.composer-card button[type="submit"]').click();
+  await activity.locator('.background-dock-stop').waitFor();
+  await activity.goto(BASE + '#/today');
+  const otherActivity = await activityContext.newPage();
+  watch(otherActivity, 'activity-peer');
+  await otherActivity.goto(BASE + '#/today');
+  await otherActivity.locator('.background-dock-stop').waitFor();
+  await Promise.all([activity, otherActivity].map(tab =>
+    tab.evaluate(() => document.querySelector('.background-dock-stop')?.click())));
+  await ended.nth(1).waitFor();
+  await otherActivity.locator('.background-dock').waitFor({ state: 'detached' });
+  await activity.reload();
+  await ended.first().waitFor();
+  assert.equal(await ended.count(), 2);
+  assert.equal(await activityPending(), '4');
+  assert.equal(await activity.locator('.background-dock-stop').count(), 0);
+  await activityContext.close();
+  pass('清除活动标记中断后重开不再重复结束，同名新活动在无 Web Locks 的两页同时结束只记一次');
+
   const importContext = await browser.newContext();
   const previewFolder = async texts => {
     const tab = await importContext.newPage();

@@ -1,7 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { backgroundStopId, createEntry } from '../domain/entries';
 import { changedRows, deleteEntry, editEntry, mergeCollections, sameRevision } from '../domain/merge';
 import { mergeLegacyDocuments, planLegacyImport, type ImportedLegacyFile, type LegacyImportBase } from '../domain/legacy';
-import type { Entry, LegacyDocument, LogDraft } from '../domain/types';
+import type { ActiveBackground, Entry, LegacyDocument, LogDraft } from '../domain/types';
 
 interface LifeLogSchema extends DBSchema {
   entries: {
@@ -44,6 +45,25 @@ export class LifeLogRepository {
 
   async put(entry: Entry): Promise<void> {
     await this.db.put('entries', entry);
+  }
+
+  async finishBackground(active: ActiveBackground, now: Date, dayKey: string, deviceId: string): Promise<Entry | null> {
+    const tx = this.db.transaction('entries', 'readwrite');
+    const id = backgroundStopId(active);
+    // Even an edited or later deleted cutoff means this start has already ended.
+    if (await tx.store.getKey(id)) return null;
+    const source = active.entryId ? await tx.store.get(active.entryId) : undefined;
+    if (active.entryId && (!source || source.deletedAt !== null || !source.background)) return null;
+    const label = source?.background ?? active.label;
+    const kind = source ? source.backgroundKind : active.kind;
+    const entry = createEntry({
+      now, dayKey, mode: 'cutoff',
+      items: [(kind === 'waiting' ? '结束等待：' : '结束背景播放：') + label],
+      note: '', background: null, location: null
+    }, deviceId);
+    entry.id = id;
+    await Promise.all([tx.store.add(entry), tx.done]);
+    return entry;
   }
 
   // Keep the comparison and write atomic even when Web Locks are unavailable.

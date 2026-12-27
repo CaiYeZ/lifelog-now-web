@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { withDriveSyncLock, type SyncLease } from './driveSyncLock';
 import { LifeLogRepository } from '../data/repository';
 import { parseBackupFile } from '../domain/backup';
-import { createEntry, draftIsEmpty } from '../domain/entries';
+import { backgroundStopId, createEntry, draftIsEmpty } from '../domain/entries';
 import {
   type LegacyImportBase,
   type ImportedLegacyFile
@@ -224,10 +224,7 @@ export function useLifeLog() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [settings, setSettings] = useState<LocalSettings>(() => readSettings());
   const settingsRef = useRef(settings);
-  const [activeBackground, setActiveBackground] = useState<ActiveBackground | null>(() =>
-    readBackground(deviceId)
-  );
-  const activeBackgroundRef = useRef(activeBackground);
+  const [activeBackground, setActiveBackground] = useState<ActiveBackground | null>(null);
   const repositoryRef = useRef<LifeLogRepository | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
@@ -361,7 +358,6 @@ export function useLifeLog() {
 
   const applyBackground = useCallback(
     (next: ActiveBackground | null) => {
-      activeBackgroundRef.current = next;
       setActiveBackground(next);
       const key = `${BACKGROUND_KEY}.${deviceIdRef.current}`;
       if (next) localStorage.setItem(key, JSON.stringify(next));
@@ -372,6 +368,25 @@ export function useLifeLog() {
     },
     []
   );
+
+  // A crash after the IndexedDB commit can leave the local activity marker behind.
+  const restoreBackground = useCallback(() => {
+    const marker = readBackground(deviceIdRef.current);
+    if (marker) {
+      const stopId = backgroundStopId(marker);
+      const source = entriesRef.current.find(row => row.id === marker.entryId);
+      if (entriesRef.current.some(row => row.id === stopId) ||
+          (source && (source.deletedAt !== null || !source.background))) {
+        setActiveBackground(null);
+        return;
+      }
+      if (source?.background) {
+        marker.label = source.background;
+        marker.kind = backgroundKindOf(source.backgroundKind);
+      }
+    }
+    setActiveBackground(marker);
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -388,6 +403,7 @@ export function useLifeLog() {
           const writeId = localStorage.getItem(WRITE_KEY) ?? advanceWriteId();
           applyEntries(sortEntries(stored), writeId);
           applyLegacyDocuments(storedLegacy);
+          restoreBackground();
           setReady(true);
         });
       })
@@ -401,7 +417,7 @@ export function useLifeLog() {
       repository?.close();
       repositoryRef.current = null;
     };
-  }, [applyEntries, applyLegacyDocuments, withWriteLock]);
+  }, [applyEntries, applyLegacyDocuments, restoreBackground, withWriteLock]);
 
   /** Pick up writes committed by another tab and refresh local UI from IndexedDB. */
   const refreshFromRepository = useCallback(async (notice?: RowNotice) => {
@@ -421,15 +437,13 @@ export function useLifeLog() {
         applyEntries(sortEntries(stored), current);
         applyLegacyDocuments(storedLegacy);
       }
-      const storedBackground = readBackground(deviceIdRef.current);
-      activeBackgroundRef.current = storedBackground;
-      setActiveBackground(storedBackground);
+      restoreBackground();
       refreshPending();
     } catch {
       // A failed refresh never erases what is already on screen; the next
       // successful mutation or reload will read the database again.
     }
-  }, [applyEntries, applyLegacyDocuments, refreshPending]);
+  }, [applyEntries, applyLegacyDocuments, refreshPending, restoreBackground]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -577,37 +591,33 @@ export function useLifeLog() {
     const repo = repositoryRef.current;
     if (!repo) throw new Error('本机记录库尚未准备好。');
     return withWriteLock(async () => {
-      // localStorage is shared by tabs and acted as the cross-tab "still active"
-      // flag. Re-read inside the lock so two stop buttons cannot both add a row.
       const active = readBackground(deviceIdRef.current);
-      if (!active) {
-        activeBackgroundRef.current = null;
-        setActiveBackground(null);
+      if (!active || !activeBackground || backgroundStopId(active) !== backgroundStopId(activeBackground)) {
+        restoreBackground();
         return null;
       }
       const now = new Date();
-      const offsetMinutes = now.getTimezoneOffset();
-      const entry = createEntry(
-        {
-          now,
-          dayKey: dayKeyAt(now.getTime(), offsetMinutes, settingsRef.current.dayBoundaryHour),
-          mode: 'cutoff',
-          items: [
-            `${active.kind === 'waiting' ? '结束等待' : '结束背景播放'}：${active.label}`
-          ],
-          note: '',
-          background: null,
-          location: null
-        },
-        deviceIdRef.current
-      );
-      const notice = await saveRow(repo, entry);
-      markLocalChange();
-      applyBackground(null);
-      notifyPeers(notice);
-      return entry;
+      const dayKey = dayKeyAt(now.getTime(), now.getTimezoneOffset(), settingsRef.current.dayBoundaryHour);
+      const publish = await prepareRow(repo);
+      const saved = await repo.finishBackground(active, now, dayKey, deviceIdRef.current);
+      if (saved) {
+        const notice = publish(saved);
+        markLocalChange();
+        notifyPeers(notice);
+      }
+      const latest = readBackground(deviceIdRef.current);
+      if (latest && backgroundStopId(latest) === backgroundStopId(active)) {
+        try {
+          applyBackground(null);
+        } catch {
+          // The cutoff is durable. Recovery also checks it before showing the dock.
+        }
+      } else {
+        setActiveBackground(latest);
+      }
+      return saved;
     });
-  }, [applyBackground, markLocalChange, notifyPeers, saveRow, withWriteLock]);
+  }, [activeBackground, applyBackground, markLocalChange, notifyPeers, prepareRow, restoreBackground, withWriteLock]);
 
   const mergeIncoming = useCallback(
     async (

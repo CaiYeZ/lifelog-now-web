@@ -1,4 +1,5 @@
 import type {
+  ActiveBackground,
   Entry,
   LogDraft,
   LogMode,
@@ -71,6 +72,11 @@ export function snapshotOf(entry: RevisionSnapshot | Entry): RevisionSnapshot {
     location: entry.location,
     deletedAt: entry.deletedAt
   };
+}
+
+// One cutoff per local start, even across retries. Older markers lacked entryId.
+export function backgroundStopId(active: ActiveBackground): string {
+  return 'stop-' + (active.entryId || 'legacy-' + active.since);
 }
 
 export function createEntry(input: NewEntryInput, deviceId: string): Entry {
