@@ -10,6 +10,12 @@ import {
 import { deleteEntry, editEntry, mergeCollections, stableStringify } from '../domain/merge';
 import { applyImportedPreferences } from '../domain/preferences';
 import { sortEntries } from '../domain/markdown';
+import {
+  normalizeSyncEvery,
+  readPendingSaves,
+  syncDue,
+  writePendingSaves
+} from '../domain/syncCadence';
 import { dayKeyAt } from '../domain/time';
 import type {
   ActiveBackground,
@@ -59,7 +65,8 @@ function defaultSettings(): LocalSettings {
     driveFolderName: 'Lifelog 同步',
     lastSyncAt: null,
     lastSyncDevices: null,
-    lastBackupAt: null
+    lastBackupAt: null,
+    syncEveryRecords: 1
   };
 }
 
@@ -102,7 +109,8 @@ function readSettings(): LocalSettings {
         typeof saved.lastBackupAt === 'number' && Number.isFinite(saved.lastBackupAt)
           ? saved.lastBackupAt
           : null,
-      lastSyncDevices: parseStoredSyncDevices(saved.lastSyncDevices)
+      lastSyncDevices: parseStoredSyncDevices(saved.lastSyncDevices),
+      syncEveryRecords: normalizeSyncEvery(saved.syncEveryRecords)
     };
   } catch {
     return defaults;
@@ -205,9 +213,20 @@ export function useLifeLog() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncWarnings, setSyncWarnings] = useState<string[]>([]);
   const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
-  const [dirty, setDirtyState] = useState(() => localStorage.getItem(DIRTY_KEY) === '1');
+  const [pendingSaves, setPendingSavesState] = useState(() =>
+    readPendingSaves(
+      localStorage,
+      localStorage.getItem(DIRTY_KEY) === '1' ? settings.syncEveryRecords : 0
+    )
+  );
+  const pendingSavesRef = useRef(pendingSaves);
+  const [dirty, setDirtyState] = useState(
+    () => localStorage.getItem(DIRTY_KEY) === '1' || pendingSaves > 0
+  );
   const localVersionRef = useRef(0);
   const [localVersion, setLocalVersion] = useState(0);
+  /** Signature of the last automatic attempt that failed, so errors do not retry in a loop. */
+  const failedAutoSyncRef = useRef<string | null>(null);
 
   const applyEntries = useCallback((next: Entry[]) => {
     const sorted = sortEntries(next);
@@ -242,11 +261,32 @@ export function useLifeLog() {
     else localStorage.removeItem(DIRTY_KEY);
   }, []);
 
-  const markLocalChange = useCallback(() => {
+  const setPendingSaves = useCallback((value: number): number => {
+    const clean = writePendingSaves(localStorage, value);
+    pendingSavesRef.current = clean;
+    setPendingSavesState(clean);
+    return clean;
+  }, []);
+
+  /**
+   * Count local saves across tabs: localStorage is shared, so always take the
+   * larger of the stored value and the in-memory one before adding.
+   */
+  const addPendingSaves = useCallback(
+    (savedRecords: number) => {
+      const increment = Math.max(1, Number.isFinite(savedRecords) ? Math.floor(savedRecords) : 1);
+      const stored = readPendingSaves(localStorage);
+      return setPendingSaves(Math.max(stored, pendingSavesRef.current) + increment);
+    },
+    [setPendingSaves]
+  );
+
+  const markLocalChange = useCallback((savedRecords = 1) => {
     localVersionRef.current += 1;
     setLocalVersion(localVersionRef.current);
+    addPendingSaves(savedRecords);
     setDirtyFlag(true);
-  }, [setDirtyFlag]);
+  }, [addPendingSaves, setDirtyFlag]);
 
   const applyBackground = useCallback(
     (next: ActiveBackground | null) => {
@@ -304,6 +344,13 @@ export function useLifeLog() {
       const storedBackground = readBackground(deviceIdRef.current);
       activeBackgroundRef.current = storedBackground;
       setActiveBackground(storedBackground);
+      // Pick up saves counted by another tab so its threshold is not overwritten.
+      const storedPending = readPendingSaves(
+        localStorage,
+        localStorage.getItem(DIRTY_KEY) === '1' ? settingsRef.current.syncEveryRecords : 0
+      );
+      pendingSavesRef.current = storedPending;
+      setPendingSavesState(storedPending);
     } catch {
       // A failed refresh never erases what is already on screen; the next
       // successful mutation or reload will read the database again.
@@ -324,7 +371,11 @@ export function useLifeLog() {
   }, [refreshFromRepository]);
 
   useEffect(() => {
-    const handleOnline = () => setOnline(true);
+    const handleOnline = () => {
+      // Coming back online is a fresh chance for a batch that previously failed.
+      failedAutoSyncRef.current = null;
+      setOnline(true);
+    };
     const handleOffline = () => setOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -335,6 +386,9 @@ export function useLifeLog() {
   }, []);
 
   const updateSettings = useCallback((patch: Partial<LocalSettings>) => {
+    if ('syncEveryRecords' in patch) {
+      patch = { ...patch, syncEveryRecords: normalizeSyncEvery(patch.syncEveryRecords) };
+    }
     if ('googleClientId' in patch || 'driveFolderName' in patch) {
       tokenRef.current = null;
       try {
@@ -530,7 +584,7 @@ export function useLifeLog() {
           applyLegacyDocuments(legacyResult.documents);
         }
         if (result.changedLocal || legacyResult.changedLocal) {
-          markLocalChange();
+          markLocalChange(added + updated + legacyAdded + legacyUpdated);
           notifyPeers();
         }
         return {
@@ -580,7 +634,7 @@ export function useLifeLog() {
         if (touched.length) {
           await repo.putManyLegacyDocuments(plan.next);
           applyLegacyDocuments(plan.next);
-          markLocalChange();
+          markLocalChange(touched.length);
           notifyPeers();
         }
         return {
@@ -631,6 +685,7 @@ export function useLifeLog() {
     setSyncError(null);
     setSyncWarnings([]);
     const startVersion = localVersionRef.current;
+    const startPendingSaves = readPendingSaves(localStorage);
     try {
       let token = tokenRef.current;
       if (!token) {
@@ -640,6 +695,7 @@ export function useLifeLog() {
         storeSessionToken(token, grant.expiresIn, clientId);
       }
       setConnected(true);
+      failedAutoSyncRef.current = null;
       const remote = new GoogleDriveRemote(token, settingsRef.current.driveFolderName.trim() || 'Lifelog 同步');
       let result: SyncResult;
       try {
@@ -683,7 +739,13 @@ export function useLifeLog() {
       }
       const stamp = Date.now();
       updateSettings({ lastSyncAt: stamp, lastSyncDevices: result.devices });
-      if (localVersionRef.current === startVersion) setDirtyFlag(false);
+      // Everything uploaded is aligned with Drive. Saves made while this sync
+      // was running stay pending, so they can trigger the next sync at the
+      // configured frequency.
+      const remaining = Math.max(0, readPendingSaves(localStorage) - startPendingSaves);
+      setPendingSaves(remaining);
+      if (localVersionRef.current === startVersion && remaining === 0) setDirtyFlag(false);
+      failedAutoSyncRef.current = null;
       setLastSyncSummary(
         `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`
       );
@@ -695,15 +757,33 @@ export function useLifeLog() {
       syncingRef.current = false;
       setSyncing(false);
     }
-  }, [applyEntries, applyLegacyDocuments, setDirtyFlag, updateSettings]);
+  }, [applyEntries, applyLegacyDocuments, setDirtyFlag, setPendingSaves, updateSettings]);
 
   useEffect(() => {
     if (!ready || !connected || !online || !dirty || syncing) return;
+    if (!syncDue(pendingSaves, settings.syncEveryRecords)) return;
+    const signature = `${pendingSaves}:${localVersion}:${settings.syncEveryRecords}`;
+    if (failedAutoSyncRef.current === signature) return;
     const timer = window.setTimeout(() => {
-      void syncWithDrive().catch(() => undefined);
+      void syncWithDrive().catch(() => {
+        // Keep the pending saves for the next save, reconnect or manual sync,
+        // but do not spin on the same failed batch every second.
+        failedAutoSyncRef.current =
+          `${pendingSavesRef.current}:${localVersionRef.current}:${settingsRef.current.syncEveryRecords}`;
+      });
     }, 1_200);
     return () => window.clearTimeout(timer);
-  }, [connected, dirty, localVersion, online, ready, syncWithDrive, syncing]);
+  }, [
+    connected,
+    dirty,
+    localVersion,
+    online,
+    pendingSaves,
+    ready,
+    settings.syncEveryRecords,
+    syncWithDrive,
+    syncing
+  ]);
 
   // A write-triggered upload never notices edits made on the other device.
   // With a still-valid session token, pull once when opening and whenever the
@@ -713,6 +793,14 @@ export function useLifeLog() {
     const pullIfDue = () => {
       if (document.visibilityState === 'hidden') return;
       if (Date.now() - lastAutoPullRef.current < 10_000) return;
+      // Syncing also uploads locally saved records. Until the configured number
+      // of saves is reached, leave this batch alone so the cadence is honored.
+      if (
+        localStorage.getItem(DIRTY_KEY) === '1' &&
+        !syncDue(pendingSavesRef.current, settingsRef.current.syncEveryRecords)
+      ) {
+        return;
+      }
       lastAutoPullRef.current = Date.now();
       void syncWithDrive().catch(() => undefined);
     };
@@ -755,6 +843,7 @@ export function useLifeLog() {
     syncWarnings,
     lastSyncSummary,
     dirty,
+    pendingSaves,
     syncWithDrive
   };
 }

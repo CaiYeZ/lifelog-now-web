@@ -105,6 +105,8 @@ export interface LocalSettings {
   lastSyncAt: number | null;
   lastSyncDevices: SyncDeviceInfo[] | null;
   lastBackupAt: number | null;
+  /** Run one automatic sync after every N local saves (1 = every save). */
+  syncEveryRecords: number;
 }
 
 export interface ActiveBackground {

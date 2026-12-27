@@ -26,6 +26,7 @@ import {
 } from '../domain/legacy';
 import { generateMarkdownFiles, renderDailyMarkdown } from '../domain/markdown';
 import { readPortablePreferences } from '../domain/preferences';
+import { SYNC_EVERY_MAX, SYNC_EVERY_MIN } from '../domain/syncCadence';
 import { currentDayKey, formatDateTime } from '../domain/time';
 import {
   buildMarkdownArchive,
@@ -75,6 +76,7 @@ export function SettingsView({
   const [boundary, setBoundary] = useState(settings.dayBoundaryHour);
   const [clientId, setClientId] = useState(settings.googleClientId);
   const [folderName, setFolderName] = useState(settings.driveFolderName);
+  const [syncEveryText, setSyncEveryText] = useState(String(settings.syncEveryRecords));
   const [driveConfigOpen, setDriveConfigOpen] = useState(() => !settings.googleClientId.trim());
   const [busy, setBusy] = useState<string | null>(null);
   const [folderPlan, setFolderPlan] = useState<MarkdownDirectoryPlan | null>(null);
@@ -89,6 +91,41 @@ export function SettingsView({
   const hasRecords = api.entries.length > 0 || api.legacyDocuments.length > 0;
   const backupStale =
     !settings.lastBackupAt || Date.now() - settings.lastBackupAt > 30 * 86_400_000;
+  const parsedSyncEvery = Number(syncEveryText.trim());
+  const syncEveryValid =
+    /^\d+$/.test(syncEveryText.trim()) &&
+    parsedSyncEvery >= SYNC_EVERY_MIN &&
+    parsedSyncEvery <= SYNC_EVERY_MAX;
+  const syncEveryDirty = syncEveryValid && parsedSyncEvery !== settings.syncEveryRecords;
+
+  const saveSyncEvery = (notify = true) => {
+    if (!syncEveryValid) {
+      setSyncEveryText(String(settings.syncEveryRecords));
+      if (notify) {
+        showToast(`同步频率需为 ${SYNC_EVERY_MIN}–${SYNC_EVERY_MAX} 之间的整数。`, 'info');
+      }
+      return;
+    }
+    if (syncEveryDirty) {
+      api.updateSettings({ syncEveryRecords: parsedSyncEvery });
+      setSyncEveryText(String(parsedSyncEvery));
+      if (notify) showToast(`已设置：每保存 ${parsedSyncEvery} 条记录自动同步一次。`);
+    }
+  };
+
+  const syncCadenceStatus = !syncEveryValid
+    ? `请输入 ${SYNC_EVERY_MIN}–${SYNC_EVERY_MAX} 之间的整数`
+    : syncEveryDirty
+      ? '有未保存的频率修改，按回车或离开输入框即保存'
+      : !api.online
+        ? `当前离线，已累积 ${api.pendingSaves} 次保存`
+        : !api.connected
+          ? `尚未连接 Drive，已累积 ${api.pendingSaves} 次保存`
+          : api.syncing
+            ? '正在同步…'
+            : api.pendingSaves >= settings.syncEveryRecords
+              ? `已达到 ${settings.syncEveryRecords} 次保存，即将自动同步`
+              : `自上次同步后已累积 ${api.pendingSaves} / ${settings.syncEveryRecords} 次保存`;
 
   const savePreferences = () => {
     api.updateSettings({
@@ -511,6 +548,46 @@ export function SettingsView({
             </div>
           </div>
           )}
+
+          <div className="sync-cadence">
+            <div className="sync-cadence-copy">
+              <label htmlFor="sync-every-records">保存后自动同步</label>
+              <span id="sync-cadence-hint">
+                每保存 N 条记录后执行一次同步；1 表示每次保存都同步。修改、删除与结束背景也各计为一次保存。离线时先累积，联网并已连接 Drive 后再同步。
+              </span>
+            </div>
+            <div className="sync-cadence-control">
+              <span>每保存</span>
+              <input
+                id="sync-every-records"
+                type="number"
+                inputMode="numeric"
+                min={SYNC_EVERY_MIN}
+                max={SYNC_EVERY_MAX}
+                step={1}
+                value={syncEveryText}
+                aria-describedby="sync-cadence-hint"
+                onChange={(event) => setSyncEveryText(event.target.value)}
+                onBlur={() => saveSyncEvery(false)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    saveSyncEvery();
+                  }
+                }}
+              />
+              <span>条记录同步一次</span>
+              <button
+                type="button"
+                className="soft-button small"
+                disabled={!syncEveryDirty}
+                onClick={() => saveSyncEvery()}
+              >
+                保存频率
+              </button>
+            </div>
+            <span className="sync-cadence-status" role="status">{syncCadenceStatus}</span>
+          </div>
 
           <div className="sync-status-line" aria-live="polite">
             <span>
