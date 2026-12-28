@@ -2114,7 +2114,16 @@ try {
     await desktopPage.locator('.timeline-item').filter({ hasText: '长时间线测试' }).count(),
     45
   );
-  pass('单日记录超过 40 条时先显示 40 条，可点“显示更多”分批展开剩余记录');
+  const lastRow = desktopPage.locator('.agenda-row').last();
+  if (await lastRow.getAttribute('aria-expanded') === 'false') await lastRow.click();
+  const lastId = await desktopPage.locator('.agenda-item.is-open .timeline-card').getAttribute('id');
+  await desktopPage.reload();
+  await timelineMore.waitFor();
+  assert.equal(await desktopPage.locator('.timeline-item').count(), 40);
+  await timelineMore.click();
+  await desktopPage.locator('.agenda-item.is-open .timeline-card').waitFor();
+  assert.equal(await desktopPage.locator('.agenda-item.is-open .timeline-card').getAttribute('id'), lastId);
+  pass('单日记录超过 40 条时先显示 40 条，显示更多后恢复后续页展开项');
 
   console.log('\n[13] 开始模式：窄桌面宽度下的单行工具栏');
   const midDesktop = await browser.newContext({
@@ -3066,6 +3075,77 @@ try {
     pass('重读三端返回保留筛选与结果位置，跨布局返回展开日卡，搜索词不进入网址');
   }
 
+  {
+    const p = await browser.newPage({ hasTouch: true, isMobile: true, timezoneId: 'Asia/Shanghai', viewport: { width: 390, height: 844 } });
+    watch(p, '今日展开记忆');
+    const nav = label => p.locator('.mobile-nav button').filter({ hasText: label }).click();
+    const add = async (hour, text) => {
+      await p.clock.setFixedTime(new Date('2026-12-24T' + hour + ':00:00+08:00'));
+      await p.fill('#items-input', text);
+      await p.press('#items-input', 'Control+Enter');
+      await p.waitForFunction(() => document.querySelector('#items-input').value === '');
+    };
+    await p.clock.setFixedTime(new Date('2026-12-24T09:00:00+08:00'));
+    await p.goto(BASE);
+    await add('09', '晨读');
+    await add('16', '看日落');
+    await nav('今日');
+    const morning = p.locator('.period-toggle').first();
+    const row = p.locator('.agenda-row').filter({ hasText: '看日落' });
+    const state = el => el.getAttribute('aria-expanded');
+    await row.click();
+    await morning.click();
+    const check = async () => {
+      assert.equal(await state(row), 'true');
+      assert.equal(await state(morning), 'false');
+    };
+    await nav('落笔');
+    await nav('今日');
+    await check();
+    await p.reload();
+    await check();
+    await p.getByLabel('前一天', { exact: true }).click();
+    await p.locator('.empty-day').waitFor();
+    await p.getByLabel('后一天', { exact: true }).click();
+    await check();
+    await p.getByRole('button', { name: '修改', exact: true }).click();
+    await p.getByLabel('取消修改').click();
+    await check();
+    await nav('重读');
+    await p.getByPlaceholder('搜一个词，回到那一天…').fill('晨读');
+    await p.click('.search-result-card');
+    await p.locator('.is-open .agenda-row').filter({ hasText: '晨读' }).waitFor();
+    assert.equal(await state(row), 'false');
+    await p.reload();
+    await check();
+    await row.click();
+    await p.reload();
+    assert.equal(await state(row), 'false');
+    await row.click();
+    const cache = () => p.evaluate(() => localStorage.getItem('lifelog.agenda.v1'));
+    const id = await p.locator('.is-open .timeline-card').getAttribute('id');
+    assert.ok((await cache()).includes(id.slice(6)));
+    assert.doesNotMatch(await cache(), /晨读|看日落/);
+    await p.getByRole('button', { name: '删除', exact: true }).click();
+    await p.locator('.agenda-delete-confirm .danger-button').click();
+    await row.waitFor({ state: 'detached' });
+    await p.waitForFunction(id => !localStorage.getItem('lifelog.agenda.v1')?.includes(id), id.slice(6));
+    await p.evaluate(() => localStorage.setItem('lifelog.agenda.v1', '{bad'));
+    await p.reload();
+    assert.equal(await state(morning), 'true');
+    await p.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'lifelog.agenda.v1') throw new DOMException('full', 'QuotaExceededError');
+        return set.call(this, key, value);
+      };
+    });
+    await p.click('.agenda-row');
+    assert.equal(await state(p.locator('.agenda-row')), 'true');
+    await p.close();
+    pass('今日按日期记忆展开项和折叠时段，定位与编辑不覆盖偏好，删除清理和异常存储安全降级');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
@@ -3160,7 +3240,9 @@ try {
   await editor.locator('.composer-card button[type="submit"]').click();
   await editor.waitForFunction(() => document.querySelector('#items-input')?.value === '');
   const openEditor = async (tab, text) => {
-    await tab.locator('.agenda-row').click();
+    const row = tab.locator('.agenda-row');
+    if (await row.getAttribute('aria-expanded') === 'false') await row.click();
+    await row.hover();
     await tab.getByRole('button', { name: '修改', exact: true }).click();
     await tab.locator('.edit-form textarea').first().fill(text);
   };
@@ -3214,7 +3296,9 @@ try {
   assert.equal(await editorDraft.inputValue(), '尚未提交的草稿');
   assert.match(await editor.locator('.edit-form .form-error').innerText(), /已更新/);
   await peerEditor.reload();
-  await peerEditor.locator('.agenda-row').filter({ hasText: '另一页先保存' }).click();
+  const reopened = peerEditor.locator('.agenda-row').filter({ hasText: '另一页先保存' });
+  assert.equal(await reopened.getAttribute('aria-expanded'), 'true');
+  await reopened.hover();
   await peerEditor.getByRole('button', { name: '删除', exact: true }).click();
   await peerEditor.locator('.danger-button').click();
   await editor.locator('.edit-form').filter({ hasText: '已删除' }).waitFor();

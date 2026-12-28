@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,6 +47,7 @@ import {
   type LogMode,
   type RevisionSnapshot
 } from '../domain/types';
+import { readAgenda, updateAgenda } from '../state/agenda';
 import { discardEdit, pendingEdits, startEdit, storeEdit, type EntryEdit } from '../state/entryEdit';
 import type { LifeLogApi } from '../state/useLifeLog';
 import { LegacyDocumentView } from './LegacyDocumentView';
@@ -175,13 +177,15 @@ export function DayPanel({
   const [agendaOpenId, setAgendaOpenId] = useState<string | null>(null);
   const [collapsedPeriods, setCollapsedPeriods] = useState(() => new Set<string>());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setEdit(null);
     setDeleteBase(null);
     setHistoryOpenId(null);
     setEditError(null);
     setTimelineLimit(TIMELINE_PAGE_SIZE);
-    setAgendaOpenId(null);
+    const saved = readAgenda(dayKey);
+    setAgendaOpenId(saved.open);
+    setCollapsedPeriods(new Set(saved.folded.map(period => dayKey + ':' + period)));
   }, [dayKey]);
 
   const chronologicalDayEntries = useMemo(
@@ -211,6 +215,17 @@ export function DayPanel({
   }
 
   useEffect(() => {
+    const saved = readAgenda(dayKey);
+    if (saved.open && !dayEntries.some(entry => entry.id === saved.open)) {
+      updateAgenda(dayKey, row => {
+        if (row.open === saved.open) row.open = null;
+      });
+      setAgendaOpenId(current => current === saved.open ? null : current);
+    }
+  }, [dayEntries, dayKey]);
+
+  useEffect(() => {
+    // Only explicit navigation may load more pages. A remembered row opens when rendered.
     if (!focusEntryId) return;
     const targetIndex = dayEntries.findIndex((entry) => entry.id === focusEntryId);
     if (targetIndex >= timelineLimit) {
@@ -378,11 +393,23 @@ export function DayPanel({
   }, [dayEntries]);
   const toggleAgendaEntry = (id: string) => {
     setDeleteBase(null);
-    setAgendaOpenId((current) => (current === id ? null : id));
+    const open = agendaOpenId === id ? null : id;
+    setAgendaOpenId(open);
+    updateAgenda(dayKey, row => {
+      row.open = open;
+      // A search or recovered edit may have temporarily revealed this period.
+      const entry = dayEntries.find(item => item.id === id);
+      if (entry) row.folded = row.folded.filter(period => period !== agendaPeriod(entry));
+    });
   };
 
   const togglePeriod = (key: string, button: HTMLButtonElement) => {
     button.focus({ preventScroll: true });
+    const period = key.slice(dayKey.length + 1);
+    updateAgenda(dayKey, row => {
+      row.folded = row.folded.filter(item => item !== period);
+      if (!collapsedPeriods.has(key)) row.folded.push(period);
+    });
     setCollapsedPeriods(current => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);

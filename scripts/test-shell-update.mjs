@@ -128,7 +128,10 @@ export async function testShellUpdate(browser, root, results) {
     fault = undefined;
     const edit = async tab => {
       await tab.goto(url + '#/today');
-      await tab.locator('.agenda-row').click();
+      const row = tab.locator('.agenda-row');
+      if (tab === page) await row.click();
+      assert.equal(await row.getAttribute('aria-expanded'), 'true');
+      await row.hover();
       await tab.getByRole('button', { name: '修改', exact: true }).click();
       await tab.locator('.edit-items-input').fill('未保存的修改');
     };
