@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Headphones, Hourglass, MapPin } from 'lucide-react';
 import { draftIsEmpty } from '../domain/entries';
 import { formatClock, formatDayTitle } from '../domain/time';
@@ -22,17 +23,27 @@ export interface DraftPreviewData {
  * preview, not a second storage location: clearing or leaving does not save it.
  */
 export function DraftPreview({ preview }: { preview: DraftPreviewData | null }) {
+  const [expanded, setExpanded] = useState(false);
   const draft = preview?.draft;
   const empty = !draft || draftIsEmpty(draft);
   const backgroundKind = backgroundKindOf(draft?.backgroundKind);
 
   return (
-    <aside className="draft-preview-column" aria-labelledby="draft-preview-heading">
+    <aside className="draft-preview-column" data-expanded={expanded} aria-labelledby="draft-preview-heading">
       <div className="draft-preview-heading">
         <div className="draft-preview-head">
           <div>
             <h2 id="draft-preview-heading">成稿预览</h2>
           </div>
+          <button
+            type="button"
+            className="preview-toggle"
+            aria-expanded={expanded}
+            aria-controls="draft-preview-body"
+            onClick={() => setExpanded(value => !value)}
+          >
+            {expanded ? '收起' : '展开'}<span className="sr-only">成稿预览</span>
+          </button>
           <span className="draft-preview-status"><span aria-hidden="true" /> 实时</span>
         </div>
         <p className="draft-preview-intro">
@@ -40,7 +51,7 @@ export function DraftPreview({ preview }: { preview: DraftPreviewData | null }) 
         </p>
       </div>
 
-      <div className="draft-preview-body">
+      <div id="draft-preview-body" className="draft-preview-body">
         <article className={`draft-paper paper-card ${empty ? 'is-empty' : ''} ${draft ? `mode-${draft.mode}` : ''}`} aria-label="当前草稿的成稿预览">
         {preview && draft ? (
           <>
@@ -62,7 +73,7 @@ export function DraftPreview({ preview }: { preview: DraftPreviewData | null }) 
             {empty ? (
               <div className="draft-empty">
                 <p>还没有写下内容。</p>
-                <span>从左边开始写，这里会立刻出现成稿。</span>
+                <span>开始落笔，这里会立刻出现成稿。</span>
               </div>
             ) : (
               <div className="draft-content">
@@ -95,8 +106,8 @@ export function DraftPreview({ preview }: { preview: DraftPreviewData | null }) 
         </article>
         <p className="draft-preview-foot">
           {preview?.backfilled
-            ? '预览不会单独保存；点击左侧「补记这一笔」才会写入所选日期。'
-            : '预览不会单独保存；点击左侧「记下这一笔」才会写入今日。'}
+            ? '预览不会单独保存；点击「补记这一笔」才会写入所选日期。'
+            : '预览不会单独保存；点击「记下这一笔」才会写入今日。'}
         </p>
       </div>
     </aside>

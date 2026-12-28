@@ -2879,7 +2879,7 @@ try {
       await layout.setViewportSize({ width, height });
       const state = await layout.evaluate(() => {
         const box = selector => document.querySelector(selector).getBoundingClientRect();
-        const paper = box('.draft-paper');
+        const paper = box(document.querySelector('.draft-paper').offsetWidth ? '.draft-paper' : '.draft-preview-heading');
         const card = box('.composer-card');
         const buttons = [...document.querySelectorAll('nav[aria-label="主导航"] button')]
           .filter(button => button.offsetWidth);
@@ -2947,6 +2947,48 @@ try {
     await toast(phone, '已补记到');
     await phone.close();
     pass('手机落笔首屏时钟与补记按钮不越界，旋转、刷新与快捷键补记保留内容');
+  }
+
+  {
+    const view = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    watch(view, '按需预览');
+    await view.goto(BASE);
+    const text = view.locator('#items-input');
+    const toggle = view.locator('.preview-toggle');
+    const paper = view.locator('.draft-paper');
+    await text.fill('河畔散步');
+    await view.locator('.backfill-toggle').click();
+    // The fine-pointer date picker takes focus on the frame after opening.
+    await view.locator('#backfill-date:focus').waitFor();
+    await view.locator('#backfill-time').fill('08:15');
+    assert.equal(await paper.isVisible(), false);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await toggle.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
+    await paper.waitFor();
+    assert.match(await paper.innerText(), /08:15/);
+    assert.match(await paper.innerText(), /河畔散步/);
+    await toggle.press('Space');
+    await text.focus();
+    for (const [width, height, split] of [[1024,768,true], [768,1024,false], [1440,960,true]]) {
+      await view.setViewportSize({ width, height });
+      assert.equal(await toggle.isVisible(), !split);
+      assert.equal(await paper.isVisible(), split);
+      assert.equal(await text.evaluate(el => el === document.activeElement), true);
+    }
+    assert.ok((await paper.boundingBox()).height < 400);
+    const long = '河畔散步'.repeat(300) + '日落归家';
+    await text.fill(long);
+    await paper.getByText(/日落归家/).waitFor();
+    assert.ok(await paper.evaluate(el => el.offsetHeight > 400 && el.scrollWidth <= el.clientWidth));
+    await view.setViewportSize({ width: 390, height: 844 });
+    await toggle.click();
+    await paper.getByText(/日落归家/).waitFor();
+    assert.equal(await text.inputValue(), long);
+    assert.equal(await view.locator('#backfill-time').inputValue(), '08:15');
+    await view.close();
+    pass('单栏键盘展开补记预览，旋转后双栏实时显示，短稿不拉伸、长稿完整保留');
   }
 
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
