@@ -3230,6 +3230,52 @@ try {
     pass('重读三端按原文高亮中文、大小写、重叠和特殊字符，HTML 保持纯文本');
   }
 
+  {
+    const tab = await browser.newPage({ hasTouch: true, timezoneId: 'Asia/Shanghai' });
+    watch(tab, '热力图日期');
+    await tab.clock.setFixedTime(new Date('2026-06-15T12:00:00+08:00'));
+    await tab.goto(BASE);
+    await tab.fill('#items-input', '夏日散步');
+    await tab.press('#items-input', 'Control+Enter');
+    await tab.waitForFunction(() => document.querySelector('#items-input').value === '');
+    const nav = tab.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /重读/ });
+    const cell = tab.locator('.heatmap-cell:enabled');
+    const inside = el => {
+      const box = el.getBoundingClientRect();
+      const viewport = el.closest('.heatmap-scroll').getBoundingClientRect();
+      return box.left >= viewport.left && box.right <= viewport.right;
+    };
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await nav.click();
+    await cell.waitFor();
+    const track = tab.locator('.heatmap-scroll');
+    const check = async () => {
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await tab.waitForFunction(inside, await cell.elementHandle(), { timeout: 3000 });
+      assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    await check();
+    await cell.tap();
+    await tab.locator('.day-panel[aria-label="2026-06-15 的记录"]').waitFor();
+    await nav.click();
+    await cell.waitFor();
+    for (const [width, height] of [[844, 390], [768, 1024], [1024, 768], [1440, 900], [390, 844]]) {
+      await tab.setViewportSize({ width, height });
+      await check();
+    }
+    await track.evaluate(el => { el.scrollLeft = 0; });
+    await tab.setViewportSize({ width: 360, height: 740 });
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await track.evaluate(el => el.scrollLeft), 0);
+    await track.focus();
+    await tab.keyboard.press('Tab');
+    assert.ok(await cell.evaluate(el => el === document.activeElement));
+    await tab.keyboard.press('Enter');
+    await tab.locator('.day-panel[aria-label="2026-06-15 的记录"]').waitFor();
+    await tab.close();
+    pass('年度足迹首屏与旋转后可见今天，保留手动横滚，触控和键盘打开正确日期');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

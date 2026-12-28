@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Footprints } from 'lucide-react';
 import {
   activityIntensity,
@@ -33,12 +33,28 @@ export const ActivityHeatmap = memo(function ActivityHeatmap({
   const year = years.includes(selectedYear) ? selectedYear : currentYear;
   const calendar = useMemo(() => buildActivityCalendar(year), [year]);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // A phone cannot show 53 weeks at once. Start at the most recent weeks so
-  // today's traces are visible without hunting at the far right end.
-  useEffect(() => {
+  const todayRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (node) node.scrollLeft = node.scrollWidth - node.clientWidth;
-  }, [year, calendar.weekCount]);
+    if (!node) return;
+    // End the initial window at today, not at December's disabled weeks.
+    // Keep that alignment on rotation unless the reader has scrolled away.
+    let aligned: number | undefined;
+    const align = () => {
+      const max = node.scrollWidth - node.clientWidth;
+      if (aligned !== undefined && Math.abs(node.scrollLeft - Math.min(aligned, max)) > 1) return;
+      const cell = todayRef.current;
+      node.scrollLeft = cell
+        ? node.scrollLeft + cell.getBoundingClientRect().right - node.getBoundingClientRect().right + 8
+        : max;
+      aligned = node.scrollLeft;
+    };
+    align();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(align);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [year, todayKey]);
   const yearPrefix = `${year}-`;
   const yearDays = [...activity.entries()].filter(([dayKey]) => dayKey.startsWith(yearPrefix));
   const recordedDays = yearDays.filter(([, datum]) => datum.count > 0).length;
@@ -111,6 +127,7 @@ export const ActivityHeatmap = memo(function ActivityHeatmap({
                 return (
                   <button
                     key={cell.dayKey}
+                    ref={cell.dayKey === todayKey ? todayRef : undefined}
                     type="button"
                     className={`heatmap-cell level-${level}${disabled ? ' is-outside' : ''}`}
                     style={{ gridColumn: cell.week + 1, gridRow: cell.weekday + 1 }}
