@@ -204,7 +204,7 @@ export function SettingsView({
           ? `尚未连接 Drive，已累积 ${api.pendingSaves} 次保存`
           : api.syncing
             ? '正在同步…'
-            : api.pendingSaves >= settings.syncEveryRecords
+            : !api.syncError && api.pendingSaves >= settings.syncEveryRecords
               ? `已达到 ${settings.syncEveryRecords} 次保存，即将自动同步`
               : `自上次同步后已累积 ${api.pendingSaves} / ${settings.syncEveryRecords} 次保存`;
 
@@ -696,7 +696,11 @@ export function SettingsView({
                 ? '当前离线：所有记录仍保存在本机，联网后再同步。'
                 : api.syncing
                   ? '正在与 Google Drive 交换本机快照…'
-                  : api.lastSyncSummary ?? (settings.lastSyncAt ? '上次同步已完成，记录已与云端快照合并。' : '连接后，记录会自动上传到只属于这个应用的 Drive 文件夹。')}
+                  : api.syncError
+                    ? api.connected
+                      ? '本次同步未完成，本机记录仍保留。可稍后点「立即同步」。'
+                      : '本机记录仍保留，请重新连接 Drive 后同步。'
+                    : api.lastSyncSummary ?? (settings.lastSyncAt ? '上次同步已完成，记录已与云端快照合并。' : '连接后，记录会自动上传到只属于这个应用的 Drive 文件夹。')}
             </span>
             {api.dirty && api.connected && <strong>有新的本机记录等待同步</strong>}
           </div>

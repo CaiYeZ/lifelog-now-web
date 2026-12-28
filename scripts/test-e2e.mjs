@@ -3664,6 +3664,12 @@ try {
       window.attempts.length, localStorage.getItem('lifelog.pendingSaves.v1'),
       Boolean(sessionStorage.getItem('lifelog.driveToken.v1'))
     ]), [6, '1', true]);
+    await tab.locator('.side-nav-item').filter({ hasText: '设置' }).click();
+    const status = await tab.locator('.sync-status-line').innerText();
+    assert.match(status, /本次同步未完成/);
+    assert.doesNotMatch(status, /已同步|同步已完成/);
+    assert.match(await tab.locator('.sync-cadence-status').innerText(), /1 \/ 1 次保存/);
+    assert.match(await tab.locator('.inline-alert.error').innerText(), /503/);
     await ctx.close();
     pass('自动更新已有快照遇到 503 无需再保存即可补传，连续失败两次重试后停止并保留待同步记录');
   }
