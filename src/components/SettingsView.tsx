@@ -62,6 +62,73 @@ interface LegacyPreview {
   lastDay: string;
 }
 
+function StorageStatus({ hasRecords }: { hasRecords: boolean }) {
+  const [status, setStatus] = useState('查询中…');
+  const [canRequest, setCanRequest] = useState(false);
+  const [estimate, setEstimate] = useState<{ usage: number; quota: number } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function checkPersistence() {
+      try {
+        const storage = navigator.storage;
+        const enabled = await storage?.persisted?.();
+        if (!active) return;
+        setStatus(enabled === true ? '已启用' : enabled === false ? '未启用' : '无法查询');
+        setCanRequest(enabled === false && typeof storage.persist === 'function');
+      } catch {
+        if (active) setStatus('无法查询');
+      }
+    }
+    async function checkQuota() {
+      try {
+        const { usage, quota } = await navigator.storage?.estimate?.() ?? {};
+        if (active && typeof usage === 'number' && typeof quota === 'number' &&
+            Number.isFinite(quota) && quota > 0 && usage >= 0 && usage <= quota) {
+          setEstimate({ usage, quota });
+        }
+      } catch {
+        // Quota estimates are optional and independent of persistence.
+      }
+    }
+    void checkPersistence();
+    void checkQuota();
+    return () => { active = false; };
+  }, []);
+
+  async function requestPersistence() {
+    setCanRequest(false);
+    setStatus('申请中…');
+    try {
+      const granted = await navigator.storage.persist();
+      setStatus(granted ? '已启用' : '未获批准');
+      setCanRequest(!granted);
+    } catch {
+      setStatus('申请失败，请稍后重试');
+      setCanRequest(true);
+    }
+  }
+
+  const ratio = estimate && estimate.usage / estimate.quota;
+  return (
+    <div role="group" aria-label="站点存储">
+      <div className="backup-health" aria-live="polite">
+        <span>持久存储：{status}</span>
+        {canRequest && (
+          <button type="button" className="soft-button small" onClick={requestPersistence}>申请持久存储</button>
+        )}
+        <span>{ratio === null ? '无法估算站点用量' : `站点配额已用约 ${Math.round(ratio * 1000) / 10}%`}</span>
+        {ratio !== null && ratio >= 0.9 && (
+          <strong>站点配额紧张，{hasRecords ? '建议先导出 JSON，再检查可用空间。' : '请检查可用空间。'}</strong>
+        )}
+      </div>
+      <p className="settings-hint">
+        配额和持久存储权限由同一来源的应用共享，包括同源的 Journey。持久存储可降低浏览器自动清理的风险，无法防止手动清除站点数据。
+      </p>
+    </div>
+  );
+}
+
 export function SettingsView({
   api,
   showToast,
@@ -794,6 +861,7 @@ export function SettingsView({
               </strong>
             )}
           </div>
+          <StorageStatus hasRecords={hasRecords} />
           <p className="settings-hint backup-warning">
             文件夹导出会先逐份核对：新增文件直接写入，内容相同的不动，同名但内容不同的必须由你明确决定。这里不会自动改写原有 Lifelogs。GitHub 留档由随附的电脑命令完成，见项目说明。
           </p>

@@ -2814,6 +2814,54 @@ try {
     pass('缺少广播时今日页恢复焦点补读另一页的记录，未提交编辑保留');
   }
 
+  {
+    const tab = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    watch(tab, '本机存储与备份');
+    await tab.addInitScript(() => {
+      window.requests = 0;
+      const mode = sessionStorage.getItem('storage-mode');
+      Object.defineProperty(navigator, 'storage', { value: mode === 'missing' ? undefined : {
+        persisted: async () => {
+          if (mode === 'invalid') throw new Error('unavailable');
+          return false;
+        },
+        estimate: async () => mode === 'invalid' ? { usage: -1, quota: 0 } : { usage: 95e6, quota: 1e8 },
+        persist: async () => ++window.requests > 1
+      } });
+    });
+    await tab.goto(BASE);
+    await tab.locator('#items-input').fill('窗台上的薄荷');
+    await tab.locator('.composer-card button[type=submit]').click();
+    await tab.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+    await tab.goto(BASE + '#/settings');
+    await tab.locator('.backup-health').first().waitFor();
+    const panel = tab.locator('[aria-label="站点存储"]');
+    await panel.getByText(/95%/).waitFor();
+    assert.match(await panel.innerText(), /导出 JSON/);
+    assert.match(await panel.innerText(), /Journey/);
+    assert.equal(await tab.evaluate(() => window.requests), 0);
+    assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const request = panel.getByRole('button', { name: '申请持久存储' });
+    await request.click();
+    await panel.getByText(/未获批准/).waitFor();
+    await request.click();
+    await panel.getByText(/已启用/).waitFor();
+    assert.equal(await request.count(), 0);
+    for (const mode of ['invalid', 'missing']) {
+      await tab.evaluate(value => sessionStorage.setItem('storage-mode', value), mode);
+      await tab.reload();
+      await panel.getByText(/无法估算/).waitFor();
+      assert.doesNotMatch(await panel.innerText(), /NaN|Infinity|配额紧张|已启用/);
+    }
+    assert.equal(await request.count(), 0);
+    const [backupFile] = await Promise.all([
+      tab.waitForEvent('download'), tab.getByRole('button', { name: '导出 JSON' }).click()
+    ]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await backupFile.path(), 'utf8')).entries[0].items, ['窗台上的薄荷']);
+    await tab.close();
+    pass('站点配额与持久存储状态可见，仅点击才申请，拒绝、异常或缺失时仍可导出 JSON');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
