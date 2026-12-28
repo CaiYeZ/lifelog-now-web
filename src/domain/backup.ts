@@ -132,6 +132,7 @@ function parseEntry(value: unknown): Entry {
     ...snapshot,
     id,
     createdAt,
+    ...(value.backfilled === true ? { backfilled: true } : {}),
     history: historyRaw.map(parseRevision)
   };
 }

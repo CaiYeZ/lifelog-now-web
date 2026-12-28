@@ -113,3 +113,32 @@ export function formatTimeOnly(timestamp: number): string {
 export function clockOffsetFor(now: Date): { observedAt: number; offsetMinutes: number } {
   return { observedAt: now.getTime(), offsetMinutes: now.getTimezoneOffset() };
 }
+
+/**
+ * Turn a local calendar date (YYYY-MM-DD) and wall-clock time (HH:mm) into the
+ * instant the device would have shown that reading. The timezone offset is taken
+ * at the chosen instant, so a past date in another DST period keeps its own offset.
+ */
+export function localDateTimeToTimestamp(
+  dateKey: string,
+  timeText: string
+): { observedAt: number; offsetMinutes: number } {
+  const { year, month, day } = parseDateKey(dateKey);
+  const match = /^(\d{1,2}):(\d{2})$/.exec(timeText.trim());
+  if (!match) throw new RangeError(`invalid clock time: ${timeText}`);
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) throw new RangeError(`invalid clock time: ${timeText}`);
+  const local = new Date(year, month - 1, day, hours, minutes, 0, 0);
+  // A daylight-saving jump can skip a wall-clock reading; never silently move it.
+  if (
+    local.getFullYear() !== year ||
+    local.getMonth() !== month - 1 ||
+    local.getDate() !== day ||
+    local.getHours() !== hours ||
+    local.getMinutes() !== minutes
+  ) {
+    throw new RangeError(`local time does not exist: ${dateKey} ${timeText}`);
+  }
+  return { observedAt: local.getTime(), offsetMinutes: local.getTimezoneOffset() };
+}

@@ -65,6 +65,19 @@ describe('local revision model', () => {
     expect(restored.rev).toBe(3);
     expect(restored.history.length).toBe(2);
   });
+
+  it('keeps the backfill flag through text edits and merges without rewriting time', () => {
+    const original: Entry = { ...seed(), backfilled: true };
+    const edited = editEntry(original, { ...baseDraft, items: ['补记的文字改过'] }, 'A', 2000);
+    expect(edited.backfilled).toBe(true);
+    expect(edited.observedAt).toBe(original.observedAt);
+    expect(edited.dayKey).toBe(original.dayKey);
+    const remoteWithoutFlag = structuredClone(original);
+    delete remoteWithoutFlag.backfilled;
+    expect(mergeEntry(original, remoteWithoutFlag).entry.backfilled).toBe(true);
+    expect(mergeEntry(remoteWithoutFlag, original).entry.backfilled).toBe(true);
+    expect(mergeEntry(edited, remoteWithoutFlag).entry.backfilled).toBe(true);
+  });
 });
 
 describe('multi-device merge', () => {

@@ -15,6 +15,7 @@ import {
   Check,
   ExternalLink,
   Headphones,
+  History,
   Hourglass,
   Link2,
   MapPin,
@@ -34,6 +35,12 @@ import {
   type CommonLink
 } from '../domain/commonLinks';
 import { cleanDraft, draftIsEmpty, parseItems } from '../domain/entries';
+import {
+  backfillDefaults,
+  isBackfillDateKey,
+  isBackfillTimeText,
+  resolveBackfill
+} from '../domain/backfill';
 import { formatMarkdownLink, normalizeLinkInput } from '../domain/inline';
 import {
   addQuickItem,
@@ -53,7 +60,15 @@ import {
   autoPairOnKeyDown,
   insertLineAtSelection
 } from '../domain/editing';
-import { currentDayKey, dayKeyAt, formatClock, formatDayTitle } from '../domain/time';
+import {
+  currentDayKey,
+  dayKeyAt,
+  formatClock,
+  formatDayTitle,
+  localDateKey,
+  relativeDayLabel,
+  shiftDateKey
+} from '../domain/time';
 import {
   BACKGROUND_KINDS,
   containsBackgroundKind,
@@ -106,6 +121,9 @@ interface StoredComposerDraft {
   note: string;
   location: string;
   backgroundKind: BackgroundKind;
+  backfill: boolean;
+  backfillDate: string;
+  backfillTime: string;
 }
 
 function readComposerDraft(draftKey: string): (StoredComposerDraft & { raw: string }) | null {
@@ -124,7 +142,10 @@ function readComposerDraft(draftKey: string): (StoredComposerDraft & { raw: stri
       location: typeof parsed.location === 'string' ? parsed.location : '',
       backgroundKind: containsBackgroundKind(parsed.backgroundKind)
         ? parsed.backgroundKind
-        : 'media'
+        : 'media',
+      backfill: parsed.backfill === true,
+      backfillDate: isBackfillDateKey(parsed.backfillDate) ? parsed.backfillDate : '',
+      backfillTime: isBackfillTimeText(parsed.backfillTime) ? parsed.backfillTime : ''
     };
   } catch {
     return null;
@@ -161,6 +182,14 @@ function ComposerForm({
   const [location, setLocation] = useState(
     () => restoredDraft?.location ?? localStorage.getItem(LAST_LOCATION_KEY) ?? ''
   );
+  const [backfillOn, setBackfillOn] = useState(restoredDraft?.backfill === true);
+  const [backfillDate, setBackfillDate] = useState(
+    () => restoredDraft?.backfillDate || backfillDefaults(now).date
+  );
+  const [backfillTime, setBackfillTime] = useState(
+    () => restoredDraft?.backfillTime || backfillDefaults(now).time
+  );
+  const backfillDateRef = useRef<HTMLInputElement>(null);
   const [locationOpen, setLocationOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -169,7 +198,18 @@ function ComposerForm({
   const [draftWriteFailed, setDraftWriteFailed] = useState(false);
   useLayoutEffect(() => {
     draftVersion.current++;
-  }, [attachCurrent, background, backgroundKind, itemsText, location, mode, note]);
+  }, [
+    attachCurrent,
+    backfillDate,
+    backfillOn,
+    backfillTime,
+    background,
+    backgroundKind,
+    itemsText,
+    location,
+    mode,
+    note
+  ]);
   const itemsInputRef = useRef<HTMLTextAreaElement>(null);
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const [linkHelper, setLinkHelper] = useState<LinkHelperState | null>(null);
@@ -206,12 +246,30 @@ function ComposerForm({
   const logicalDay = dayKeyAt(now.getTime(), offset, api.settings.dayBoundaryHour);
   const isLateForCalendar = logicalDay !== currentDayKey(now, 0);
   const composingRef = useRef(false);
+  const calendarToday = localDateKey(now.getTime(), offset);
+  const backfill = useMemo(
+    () => backfillOn
+      ? resolveBackfill({
+          date: backfillDate,
+          time: backfillTime,
+          boundaryHour: api.settings.dayBoundaryHour,
+          now
+        })
+      : null,
+    [api.settings.dayBoundaryHour, backfillDate, backfillOn, backfillTime, now]
+  );
+  const backfillMoment = backfill?.ok ? backfill.moment : null;
+  const backfillStatus = backfill
+    ? backfill.ok
+      ? `将记到：${relativeDayLabel(backfill.moment.dayKey, logicalDay)} ${formatClock(backfill.moment.observedAt, backfill.moment.offsetMinutes)}`
+      : backfill.error
+    : '';
 
   useEffect(() => {
     if (!onDraftPreviewChange) return;
     const resolvedBackground = mode === 'now'
       ? background.trim() || null
-      : attachCurrent && active
+      : !backfillOn && attachCurrent && active
         ? active.label
         : null;
     const draft = cleanDraft({
@@ -228,13 +286,16 @@ function ComposerForm({
     });
     onDraftPreviewChange({
       draft,
-      observedAt: now.getTime(),
-      offsetMinutes: offset,
-      dayKey: logicalDay
+      observedAt: backfillMoment?.observedAt ?? now.getTime(),
+      offsetMinutes: backfillMoment?.offsetMinutes ?? offset,
+      dayKey: backfillMoment?.dayKey ?? logicalDay,
+      backfilled: Boolean(backfillMoment)
     });
   }, [
     attachCurrent,
     active,
+    backfillMoment,
+    backfillOn,
     background,
     backgroundKind,
     itemsText,
@@ -366,13 +427,25 @@ function ComposerForm({
     const hasDraft =
       Boolean(itemsText.trim()) ||
       Boolean(note.trim()) ||
+      backfillOn ||
       attachCurrent ||
       (mode === 'now' && Boolean(background.trim())) ||
       mode !== 'cutoff' ||
       location.trim() !== savedLocation.trim();
     try {
       if (hasDraft) {
-        const serialized = JSON.stringify({ mode, itemsText, background, backgroundKind, attachCurrent, note, location });
+        const serialized = JSON.stringify({
+          mode,
+          itemsText,
+          background,
+          backgroundKind,
+          attachCurrent,
+          note,
+          location,
+          backfill: backfillOn,
+          backfillDate,
+          backfillTime
+        });
         storeComposerVersion(slot, serialized);
         lastStoredDraft.current = serialized;
       } else if (lastStoredDraft.current === localStorage.getItem(slot.current)) {
@@ -384,7 +457,18 @@ function ComposerForm({
     } catch {
       setDraftWriteFailed(true);
     }
-  }, [attachCurrent, background, backgroundKind, itemsText, location, mode, note]);
+  }, [
+    attachCurrent,
+    backfillDate,
+    backfillOn,
+    backfillTime,
+    background,
+    backgroundKind,
+    itemsText,
+    location,
+    mode,
+    note
+  ]);
 
   // Desktop is keyboard-heavy: land in the writing area so a new observation is
   // one Ctrl+Enter away. Phones must not pop the keyboard until the user taps.
@@ -516,6 +600,31 @@ function ComposerForm({
     if (next === 'now') {
       setBackgroundKind(api.activeBackground?.kind ?? backgroundKind);
     }
+  };
+
+  const toggleBackfill = () => {
+    setFormError(null);
+    if (backfillOn) {
+      setBackfillOn(false);
+      return;
+    }
+    const current = new Date();
+    const defaults = backfillDefaults(current);
+    setBackfillDate(defaults.date);
+    setBackfillTime(defaults.time);
+    // The currently running background belongs to now, not to the chosen past moment.
+    setAttachCurrent(false);
+    setBackfillOn(true);
+    window.requestAnimationFrame(() => {
+      if (window.matchMedia('(pointer: fine)').matches) {
+        backfillDateRef.current?.focus({ preventScroll: true });
+      }
+    });
+  };
+
+  const chooseBackfillDate = (offsetDays: number) => {
+    setBackfillDate(shiftDateKey(calendarToday, offsetDays));
+    setFormError(null);
   };
 
   const toggleQuickItem = (item: string) => {
@@ -754,7 +863,7 @@ function ComposerForm({
     const resolvedBackground =
       mode === 'now'
         ? background.trim() || null
-        : attachCurrent && active
+        : !backfillOn && attachCurrent && active
           ? active.label
           : null;
     const resolvedBackgroundKind: BackgroundKind | undefined = resolvedBackground
@@ -774,6 +883,20 @@ function ComposerForm({
       setFormError('先写下一件事，或留下一句感想。记录不必完整，只要有此刻。');
       return;
     }
+    let observedAt: number | undefined;
+    if (backfillOn) {
+      const resolved = resolveBackfill({
+        date: backfillDate,
+        time: backfillTime,
+        boundaryHour: api.settings.dayBoundaryHour,
+        now: new Date()
+      });
+      if (!resolved.ok) {
+        setFormError(resolved.error);
+        return;
+      }
+      observedAt = resolved.moment.observedAt;
+    }
     const version = !navigator.locks && lastStoredDraft.current && !draftWriteFailed
       ? slot.current : undefined;
     if (version && localStorage.getItem(version) !== lastStoredDraft.current) {
@@ -784,7 +907,7 @@ function ComposerForm({
     setFormError(null);
     const submittedVersion = draftVersion.current;
     try {
-      const entry = await api.addEntry(draft, version);
+      const entry = await api.addEntry(draft, { draftVersion: version, observedAt });
       // A preference write failure must not turn a committed entry into a retry.
       if (draft.location) {
         try {
@@ -795,7 +918,12 @@ function ComposerForm({
       }
       const stamp = formatClock(entry.observedAt, entry.offsetMinutes);
       const where = api.online ? '已保存在本机' : '当前离线，已保存在本机';
-      showToast(`${stamp} ${MODE_LABEL[entry.mode]} · ${where}`);
+      if (entry.backfilled) {
+        const landed = relativeDayLabel(entry.dayKey, logicalDay);
+        showToast(`已补记到 ${landed} ${stamp} ${MODE_LABEL[entry.mode]} · ${where}`);
+      } else {
+        showToast(`${stamp} ${MODE_LABEL[entry.mode]} · ${where}`);
+      }
       // A write can queue behind an import in another tab. Keep anything
       // typed while waiting, including a new mode, note, or location.
       if (draftVersion.current !== submittedVersion) {
@@ -815,6 +943,7 @@ function ComposerForm({
       setNote('');
       setAttachCurrent(false);
       setBackground('');
+      setBackfillOn(false);
       // After a 此刻 / 开始 observation the natural next entry is usually 截止.
       // Returning to the common mode also prevents accidentally filing later
       // completed actions under the previous mode.
@@ -993,9 +1122,85 @@ function ComposerForm({
               <CalendarDays size={13} aria-hidden="true" />
               <time dateTime={logicalDay}>{formatDayTitle(logicalDay)}</time>
             </span>
+            <button
+              type="button"
+              className={`backfill-toggle ${backfillOn ? 'is-active' : ''}`}
+              aria-pressed={backfillOn}
+              aria-controls="backfill-panel"
+              onClick={toggleBackfill}
+            >
+              <History size={13} aria-hidden="true" /> {backfillOn ? '取消补记' : '补记'}
+            </button>
             {isLateForCalendar && <small>夜深了，这一笔仍记在刚才那一天</small>}
           </div>
         </div>
+
+        {backfillOn && (
+          <div id="backfill-panel" className="backfill-panel" role="group" aria-label="补记时间">
+            <div className="backfill-row">
+              <label className="backfill-field">
+                <span>补记日期</span>
+                <input
+                  id="backfill-date"
+                  ref={backfillDateRef}
+                  type="date"
+                  value={backfillDate}
+                  max={calendarToday}
+                  onChange={(event) => {
+                    setBackfillDate(event.target.value);
+                    setFormError(null);
+                  }}
+                  aria-invalid={Boolean(backfill && !backfill.ok)}
+                  aria-describedby="backfill-status"
+                />
+              </label>
+              <label className="backfill-field">
+                <span>时刻</span>
+                <input
+                  id="backfill-time"
+                  type="time"
+                  value={backfillTime}
+                  onChange={(event) => {
+                    setBackfillTime(event.target.value);
+                    setFormError(null);
+                  }}
+                  aria-invalid={Boolean(backfill && !backfill.ok)}
+                  aria-describedby="backfill-status"
+                />
+              </label>
+              <div className="backfill-quick" role="group" aria-label="快速选择日期">
+                {[
+                  { days: 0, label: '今天' },
+                  { days: -1, label: '昨天' },
+                  { days: -2, label: '前天' }
+                ].map(({ days, label }) => {
+                  const dateKey = shiftDateKey(calendarToday, days);
+                  return (
+                    <button
+                      key={days}
+                      type="button"
+                      className={`backfill-quick-button ${backfillDate === dateKey ? 'is-selected' : ''}`}
+                      aria-pressed={backfillDate === dateKey}
+                      onClick={() => chooseBackfillDate(days)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="backfill-foot">
+              <span
+                id="backfill-status"
+                className={`backfill-status ${backfill && !backfill.ok ? 'is-error' : ''}`}
+                aria-live="polite"
+              >
+                {backfillStatus}
+              </span>
+              <span className="backfill-hint">按所选时刻归档并标上「补记」；现在的背景状态保持原样。</span>
+            </div>
+          </div>
+        )}
 
         <div className="mode-tabs" role="tablist" aria-label="时间记录方式">
           {LOG_MODES.map((value) => (
@@ -1410,7 +1615,7 @@ function ComposerForm({
                 maxLength={160}
                 autoComplete="off"
               />
-              {active && (
+              {!backfillOn && active && (
                 <div className="active-background-inline">
                   <span>
                     {active.kind === 'waiting' ? <Hourglass size={15} /> : <Headphones size={15} />}{' '}
@@ -1425,7 +1630,7 @@ function ComposerForm({
             </div>
           )}
 
-          {mode !== 'now' && active && (
+          {!backfillOn && mode !== 'now' && active && (
             <div
               className="active-background-card"
               title={`${active.kind === 'waiting' ? '正在等待' : '背景仍在播放'}：${active.label}`}
@@ -1554,7 +1759,11 @@ function ComposerForm({
               {!draftWriteFailed && <span className="draft-saved-hint">草稿自动保留</span>}
             </span>
             <button type="submit" className="primary-button" disabled={saving || Boolean(api.storageError)}>
-              <span>{saving ? '正在落笔…' : `记下这一笔 · ${MODE_LABEL[mode]}`}</span>
+              <span>
+                {saving
+                  ? backfillOn ? '正在补记…' : '正在落笔…'
+                  : `${backfillOn ? '补记这一笔' : '记下这一笔'} · ${MODE_LABEL[mode]}`}
+              </span>
               <ArrowRight size={19} />
             </button>
           </div>

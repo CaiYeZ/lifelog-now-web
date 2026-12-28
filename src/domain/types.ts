@@ -39,6 +39,8 @@ export interface RevisionSnapshot extends RevisionContent {
 export interface Entry extends RevisionSnapshot {
   id: string;
   createdAt: number;
+  /** True when this was written afterwards for an earlier moment chosen by the user. */
+  backfilled?: boolean;
   /** Earlier / conflicting versions kept by the merge algorithm. Never silently discarded. */
   history: RevisionSnapshot[];
 }
@@ -120,6 +122,10 @@ export interface ActiveBackground {
 
 export interface NewEntryInput {
   observedAt?: number;
+  /** Timezone offset at `observedAt`; defaults to `now`'s offset. */
+  offsetMinutes?: number;
+  /** Marks a late, user-dated record. */
+  backfilled?: boolean;
   now?: Date;
   dayKey?: string;
   mode: LogMode;

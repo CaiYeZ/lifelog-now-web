@@ -77,6 +77,20 @@ describe('backup validation', () => {
     expect(parsed.entries).toHaveLength(1);
   });
 
+  it('keeps the backfill flag through backups and sync snapshots', () => {
+    const entry = { ...sample(), backfilled: true };
+    const fromBackup = parseBackupFile(
+      JSON.parse(JSON.stringify(makeBackupFile([entry], 123)))
+    ).entries[0];
+    const fromSync = parseSyncSnapshot(
+      JSON.parse(JSON.stringify(makeSyncSnapshot([entry], 'device-A', 500)))
+    ).entries[0];
+    expect(fromBackup.backfilled).toBe(true);
+    expect(fromSync.backfilled).toBe(true);
+    // Older records without the field stay unflagged.
+    expect(parseBackupFile(makeBackupFile([sample()])).entries[0].backfilled).toBeUndefined();
+  });
+
   it('round-trips read-only manuscripts and still accepts old backups without them', () => {
     const legacy = createLegacyDocument(
       {

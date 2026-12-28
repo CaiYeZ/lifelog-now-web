@@ -21,7 +21,8 @@ function historyOrder(a: RevisionSnapshot, b: RevisionSnapshot): number {
 }
 
 function identicalEntry(a: Entry, b: Entry): boolean {
-  if (a.createdAt !== b.createdAt || a.history.length !== b.history.length || !sameRevision(a, b)) {
+  if (a.createdAt !== b.createdAt || a.backfilled !== b.backfilled ||
+      a.history.length !== b.history.length || !sameRevision(a, b)) {
     return false;
   }
   // Ties, duplicate revisions and unsorted imports still need canonicalisation.
@@ -91,6 +92,7 @@ export function mergeEntry(a: Entry, b: Entry): { entry: Entry; conflict: boolea
     ...snapshotOf(winner),
     id: winner.id,
     createdAt: Math.min(a.createdAt, b.createdAt),
+    ...(a.backfilled || b.backfilled ? { backfilled: true } : {}),
     history
   };
   return { entry, conflict };

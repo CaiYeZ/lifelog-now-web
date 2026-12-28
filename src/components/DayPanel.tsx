@@ -578,6 +578,9 @@ export function DayPanel({
                         <div>
                           <span className="edit-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</span>
                           <ModeBadge mode={entry.mode} />
+                          {entry.backfilled && (
+                            <span className="backfill-badge" title="事后补记：记录时刻是所选的过去时刻">补记</span>
+                          )}
                         </div>
                         <button type="button" className="round-icon-button subtle" onClick={closeEdit} aria-label="取消修改">
                           <X size={17} />
@@ -635,13 +638,16 @@ export function DayPanel({
                           type="button"
                           className="agenda-row"
                           aria-expanded={agendaOpen}
-                          aria-label={`${formatClock(entry.observedAt, entry.offsetMinutes)} ${MODE_LABEL[entry.mode]} ${agendaSummary(entry)}`}
+                          aria-label={`${formatClock(entry.observedAt, entry.offsetMinutes)} ${MODE_LABEL[entry.mode]} ${agendaSummary(entry)}${entry.backfilled ? '（补记）' : ''}`}
                         >
                           <time className="agenda-row-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
                           <span className="agenda-node" title={MODE_LABEL[entry.mode]} aria-hidden="true" />
                           <span className="agenda-row-main">
                             <span className="agenda-row-summary">
                               <RichText text={agendaSummary(entry)} query={highlightQuery} links={false} />
+                              {entry.backfilled && (
+                                <span className="backfill-badge agenda-backfill-badge" title="事后补记：记录时刻是所选的过去时刻">补记</span>
+                              )}
                             </span>
                           </span>
                         </button>
@@ -678,6 +684,9 @@ export function DayPanel({
                       <div className="entry-meta">
                         <time className="entry-time">{formatClock(entry.observedAt, entry.offsetMinutes)}</time>
                         <ModeBadge mode={entry.mode} />
+                        {entry.backfilled && (
+                          <span className="backfill-badge" title="事后补记：记录时刻是所选的过去时刻">补记</span>
+                        )}
                         {entry.location && entry.location !== previousLocation && (
                           <span className="entry-location location-badge">
                             <MapPin size={13} aria-hidden="true" />

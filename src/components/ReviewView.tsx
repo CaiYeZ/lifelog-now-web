@@ -501,6 +501,7 @@ export function ReviewView({
                     >
                       <span className={`search-result-date mode-text-${entry.mode}`}>
                         {formatShortDate(entry.dayKey)} · {formatClock(entry.observedAt, entry.offsetMinutes)} {MODE_LABEL[entry.mode]}
+                        {entry.backfilled ? ' · 补记' : ''}
                       </span>
                       <span className="search-result-text"><RichText text={text} query={query} links={false} /></span>
                       <ArrowUpRight size={17} />

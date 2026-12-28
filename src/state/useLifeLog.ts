@@ -526,7 +526,10 @@ export function useLifeLog() {
     }), [applySettings, settings, updateSettings, withWriteLock]);
 
   const addEntry = useCallback(
-    async (input: LogDraft, draftVersion?: string): Promise<Entry> => {
+    async (
+      input: LogDraft,
+      options?: { draftVersion?: string; observedAt?: number }
+    ): Promise<Entry> => {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       const draft: LogDraft = {
@@ -536,23 +539,37 @@ export function useLifeLog() {
       };
       if (draftIsEmpty(draft)) throw new Error('至少写下一件事、一个背景状态，或一句感想。');
       const now = new Date();
-      const offsetMinutes = now.getTimezoneOffset();
+      const backfilled = options?.observedAt !== undefined;
+      const observedAt = options?.observedAt ?? now.getTime();
+      if (!Number.isFinite(observedAt)) throw new Error('记录时刻无效。');
+      if (backfilled && observedAt > now.getTime()) {
+        throw new Error('补记只能记录已经过去的时刻，不能晚于现在。');
+      }
+      // A backfilled moment keeps the offset of that historical instant, not of today.
+      const offsetMinutes = backfilled
+        ? new Date(observedAt).getTimezoneOffset()
+        : now.getTimezoneOffset();
       const entry = createEntry(
         {
           ...draft,
           now,
-          dayKey: dayKeyAt(now.getTime(), offsetMinutes, settingsRef.current.dayBoundaryHour)
+          observedAt,
+          offsetMinutes,
+          backfilled,
+          dayKey: dayKeyAt(observedAt, offsetMinutes, settingsRef.current.dayBoundaryHour)
         },
         deviceIdRef.current
       );
       // Concurrent submissions of the same immutable draft must share an insert key.
+      const draftVersion = options?.draftVersion;
       if (draftVersion) entry.id = draftVersion === 'lifelog.composerDraft.v1'
         ? `legacy-draft-${deviceIdRef.current}`
         : draftVersion;
       return withWriteLock(async () => {
         const notice = await saveRow(repo, entry);
         markLocalChange();
-        if (entry.mode === 'now' && entry.background) {
+        // A backfilled 此刻 describes what was true then; it must not become the current state.
+        if (entry.mode === 'now' && entry.background && !entry.backfilled) {
           applyBackground({
             label: entry.background,
             kind: backgroundKindOf(entry.backgroundKind),

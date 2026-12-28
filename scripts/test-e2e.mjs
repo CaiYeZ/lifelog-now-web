@@ -227,7 +227,7 @@ try {
   await assertReadableTextSizes(page, '手机落笔页');
   await reportLowContrast(page, '手机落笔页');
   const mobileTargets = await page.evaluate(() => {
-    const selectors = ['.shopping-toggle', '.quick-toggle', '.inline-tool-button', '.mobile-status', '.mobile-nav-item'];
+    const selectors = ['.backfill-toggle', '.shopping-toggle', '.quick-toggle', '.inline-tool-button', '.mobile-status', '.mobile-nav-item'];
     return selectors.flatMap((selector) =>
       [...document.querySelectorAll(selector)].map((element) => {
         const rect = element.getBoundingClientRect();
@@ -3234,6 +3234,104 @@ try {
   pass('草稿写入失败时保留输入并提示，空间恢复和配置异常后仍能打开页面并恢复新稿');
   await syncContext.close();
   pass('上传遇到 401 清除失效凭据、提示重新连接并保留待同步计数');
+
+  console.log('\n[16] 补记：漏掉的时刻按所选时间归入当天');
+  const backfillContext = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    locale: 'zh-CN',
+    timezoneId: 'Asia/Shanghai'
+  });
+  const backfillPage = await backfillContext.newPage();
+  watch(backfillPage, 'backfill');
+  await backfillPage.goto(BASE, { waitUntil: 'networkidle' });
+  await backfillPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  const backfillDates = await backfillPage.evaluate(() => {
+    const now = new Date();
+    const ymd = (date) =>
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    return {
+      yesterday: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)),
+      tomorrow: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1))
+    };
+  });
+  const [backfillYear, backfillMonth, backfillDay] = backfillDates.yesterday.split('-').map(Number);
+  assert.equal(await backfillPage.locator('.backfill-toggle').getAttribute('aria-pressed'), 'false');
+  await backfillPage.locator('.backfill-toggle').click();
+  await backfillPage.locator('#backfill-panel').waitFor();
+  assert.equal(await backfillPage.locator('.backfill-toggle').getAttribute('aria-pressed'), 'true');
+  await backfillPage.locator('#items-input').fill('补记：昨天的晚饭');
+  await backfillPage.locator('#note-input').fill('当时忘了写');
+  await backfillPage.locator('#backfill-date').fill(backfillDates.yesterday);
+  await backfillPage.locator('#backfill-time').fill('08:15');
+  await backfillPage.locator('#backfill-date').press('Tab');
+  assert.match(await backfillPage.locator('#backfill-status').innerText(), /将记到：昨天 08:15/);
+  const backfillPreview = await backfillPage.locator('.draft-paper').innerText();
+  assert.match(backfillPreview, /08:15/);
+  assert.match(backfillPreview, new RegExp(`${backfillYear}年${backfillMonth}月${backfillDay}日`));
+  assert.match(backfillPreview, /补记/);
+  assert.match(await backfillPage.locator('.composer-card button[type="submit"]').innerText(), /补记这一笔/);
+  pass('补记面板可选过去的日期与时刻，成稿预览按所选时刻显示并标注补记');
+
+  // A missed moment cannot be in the future; the form stays intact for correction.
+  await backfillPage.locator('#backfill-date').fill(backfillDates.tomorrow);
+  await backfillPage.locator('#backfill-time').fill('00:00');
+  await backfillPage.locator('.composer-card button[type="submit"]').click();
+  await backfillPage.locator('#composer-form-error').filter({ hasText: '不能晚于现在' }).waitFor();
+  assert.match(await backfillPage.locator('#backfill-status').innerText(), /不能晚于现在/);
+  assert.equal(await backfillPage.locator('#items-input').inputValue(), '补记：昨天的晚饭');
+  await backfillPage.locator('#backfill-date').fill(backfillDates.yesterday);
+  await backfillPage.locator('#backfill-time').fill('08:15');
+  assert.match(await backfillPage.locator('#backfill-status').innerText(), /将记到：昨天 08:15/);
+  pass('晚于现在的补记时刻被拒绝并提示，已填写的内容不丢失');
+
+  await backfillPage.waitForTimeout(100);
+  await backfillPage.reload({ waitUntil: 'networkidle' });
+  await backfillPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  assert.equal(await backfillPage.locator('#backfill-panel').count(), 1);
+  assert.equal(await backfillPage.locator('#backfill-date').inputValue(), backfillDates.yesterday);
+  assert.equal(await backfillPage.locator('#backfill-time').inputValue(), '08:15');
+  assert.equal(await backfillPage.locator('#items-input').inputValue(), '补记：昨天的晚饭');
+  await backfillPage.locator('.composer-card button[type="submit"]').click();
+  await toast(backfillPage, '已补记到 昨天 08:15 截止');
+  assert.equal(await backfillPage.locator('#backfill-panel').count(), 0);
+  assert.equal(await backfillPage.locator('.backfill-toggle').getAttribute('aria-pressed'), 'false');
+  await backfillPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await backfillPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  assert.equal(await backfillPage.evaluate(() => location.hash), `#/today/${backfillDates.yesterday}`);
+  const backfilledCard = backfillPage.locator('.timeline-item').filter({ hasText: '补记：昨天的晚饭' });
+  await backfilledCard.waitFor();
+  assert.match(await backfilledCard.innerText(), /08:15/);
+  assert.equal(await backfilledCard.locator('.agenda-row .backfill-badge').isVisible(), true);
+  await backfilledCard.locator('.agenda-row').click();
+  assert.match(await backfilledCard.innerText(), /当时忘了写/);
+  pass('补记的开关、日期、时刻与草稿一起刷新保留；保存后归入所选那一天并带补记标记');
+
+  // Backfilled 此刻 with a background is historical content, not the current state.
+  await backfillPage.locator('.side-nav-item').filter({ hasText: '落笔' }).click();
+  await backfillPage.locator('h1').filter({ hasText: '此刻，写下来。' }).waitFor();
+  await backfillPage.locator('.mode-tab-now').click();
+  await backfillPage.locator('#items-input').fill('补记的此刻');
+  await backfillPage.locator('#background-input').fill('当时在听的歌');
+  await backfillPage.locator('.backfill-toggle').click();
+  await backfillPage.locator('#backfill-date').fill(backfillDates.yesterday);
+  await backfillPage.locator('#backfill-time').fill('20:00');
+  assert.equal(await backfillPage.locator('.active-background-card').count(), 0);
+  assert.equal(await backfillPage.locator('.active-background-inline').count(), 0);
+  await backfillPage.locator('.composer-card button[type="submit"]').click();
+  await toast(backfillPage, '已补记到 昨天 20:00 此刻');
+  await backfillPage.waitForTimeout(200);
+  assert.equal(await backfillPage.locator('.active-background-card').count(), 0);
+  assert.equal(await backfillPage.locator('.background-dock').count(), 0);
+  await backfillPage.locator('.side-nav-item').filter({ hasText: '今日' }).click();
+  await backfillPage.locator('h1').filter({ hasText: '一天，就是一页。' }).waitFor();
+  const backfilledNow = backfillPage.locator('.timeline-item').filter({ hasText: '补记的此刻' });
+  await backfilledNow.waitFor();
+  await backfilledNow.locator('.agenda-row').click();
+  assert.match(await backfilledNow.innerText(), /背景播放：当时在听的歌/);
+  assert.equal(await backfillPage.locator('.active-background-card').count(), 0);
+  assert.equal(await backfillPage.locator('.background-dock').count(), 0);
+  pass('补记的此刻保存了当时的背景文字，但不会开启或替换现在的背景状态');
+  await backfillContext.close();
 
   await testShellUpdate(browser, ROOT, RESULTS);
   pass('双版本更新遇到 503、404、HTML 或旧脚本时保留整套旧版，新版就绪后离线重开并导出记录，草稿保留');

@@ -10560,3 +10560,215 @@ body {
     min-height: 44px;
   }
 }
+
+/* ---- Backfill (补记): record something that was forgotten earlier ---- */
+
+.backfill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.backfill-toggle:hover {
+  border-color: rgba(155, 62, 40, 0.36);
+  color: var(--terracotta);
+  background: #fffafa;
+}
+
+.backfill-toggle.is-active {
+  border-color: rgba(155, 62, 40, 0.32);
+  color: var(--terracotta);
+  background: var(--terracotta-soft);
+}
+
+.backfill-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fafafa;
+}
+
+.backfill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.backfill-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.backfill-field input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  color: var(--ink);
+  background: #fff;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.backfill-field input[type='date'] {
+  width: 156px;
+}
+
+.backfill-field input[type='time'] {
+  width: 112px;
+}
+
+.backfill-field input:focus {
+  border-color: rgba(155, 62, 40, 0.5);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(155, 62, 40, 0.08);
+}
+
+.backfill-field input[aria-invalid='true'] {
+  border-color: rgba(163, 57, 47, 0.55);
+}
+
+.backfill-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.backfill-quick-button {
+  min-height: 30px;
+  padding: 3px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-soft);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.backfill-quick-button:hover {
+  border-color: var(--line-strong);
+  color: var(--terracotta);
+}
+
+.backfill-quick-button.is-selected {
+  border-color: rgba(155, 62, 40, 0.3);
+  color: var(--terracotta);
+  background: var(--terracotta-soft);
+  font-weight: 600;
+}
+
+.backfill-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.backfill-status {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.backfill-status.is-error {
+  color: var(--danger);
+}
+
+.backfill-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.backfill-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  background: #fafafa;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.agenda-backfill-badge {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+@media (max-width: 660px) {
+  .capture-view .day-stamp {
+    gap: 2px;
+    padding-top: 0;
+  }
+
+  .capture-view .backfill-toggle,
+  .capture-view .backfill-quick-button {
+    min-height: 44px;
+  }
+
+  .capture-view .backfill-field input {
+    height: 44px;
+  }
+
+  .capture-view .backfill-panel {
+    padding: 12px;
+  }
+
+  .capture-view .backfill-row {
+    display: grid;
+    align-items: stretch;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 10px;
+  }
+
+  .capture-view .backfill-field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .capture-view .backfill-field input[type='date'],
+  .capture-view .backfill-field input[type='time'] {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .capture-view .backfill-quick {
+    grid-column: 1 / -1;
+  }
+}

@@ -82,7 +82,7 @@ export function backgroundStopId(active: ActiveBackground): string {
 export function createEntry(input: NewEntryInput, deviceId: string): Entry {
   const now = input.now ?? new Date();
   const observedAt = input.observedAt ?? now.getTime();
-  const offsetMinutes = now.getTimezoneOffset();
+  const offsetMinutes = input.offsetMinutes ?? now.getTimezoneOffset();
   const dayKey = input.dayKey ?? dayKeyAt(observedAt, offsetMinutes, 4);
   const draft = cleanDraft({
     mode: input.mode,
@@ -105,6 +105,7 @@ export function createEntry(input: NewEntryInput, deviceId: string): Entry {
     offsetMinutes,
     dayKey,
     ...draft,
+    ...(input.backfilled ? { backfilled: true } : {}),
     deletedAt: null
   };
 }

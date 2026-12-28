@@ -14,6 +14,7 @@ export interface DraftPreviewData {
   observedAt: number;
   offsetMinutes: number;
   dayKey: string;
+  backfilled?: boolean;
 }
 
 /**
@@ -47,6 +48,9 @@ export function DraftPreview({ preview }: { preview: DraftPreviewData | null }) 
               <div className="draft-paper-when">
                 <time className="draft-time">{formatClock(preview.observedAt, preview.offsetMinutes)}</time>
                 <span className={`mode-badge mode-badge-${draft.mode}`}>{MODE_LABEL[draft.mode]}</span>
+                {preview.backfilled && (
+                  <span className="backfill-badge" title="事后补记：记录时刻是你选择的过去时刻">补记</span>
+                )}
               </div>
               {draft.location && (
                 <span className="draft-location">
@@ -90,7 +94,9 @@ export function DraftPreview({ preview }: { preview: DraftPreviewData | null }) 
         )}
         </article>
         <p className="draft-preview-foot">
-          预览不会单独保存；点击左侧「记下这一笔」才会写入今日。
+          {preview?.backfilled
+            ? '预览不会单独保存；点击左侧「补记这一笔」才会写入所选日期。'
+            : '预览不会单独保存；点击左侧「记下这一笔」才会写入今日。'}
         </p>
       </div>
     </aside>
