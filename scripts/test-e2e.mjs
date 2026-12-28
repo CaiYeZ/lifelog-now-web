@@ -2785,6 +2785,35 @@ try {
     await ctx.close();
   }
 
+  {
+    const ctx = await browser.newContext();
+    const writer = await ctx.newPage();
+    const reader = await ctx.newPage();
+    watch(writer, '跨页写入');
+    watch(reader, '无广播恢复今日');
+    await reader.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }));
+    await writer.goto(BASE);
+    const save = async text => {
+      await writer.locator('#items-input').fill(text);
+      await writer.locator('.composer-card button[type=submit]').click();
+      await writer.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+    };
+    await save('编辑原文');
+    await reader.goto(BASE + '#/today');
+    await reader.locator('.agenda-row').filter({ hasText: '编辑原文' }).click();
+    await reader.getByRole('button', { name: '修改', exact: true }).click();
+    const draft = reader.locator('.edit-form textarea').first();
+    await draft.fill('保留未提交编辑');
+    await writer.bringToFront();
+    await save('后台新增记录');
+    await reader.bringToFront();
+    await reader.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await reader.locator('.agenda-row').filter({ hasText: '后台新增记录' }).waitFor();
+    assert.equal(await draft.inputValue(), '保留未提交编辑');
+    await ctx.close();
+    pass('缺少广播时今日页恢复焦点补读另一页的记录，未提交编辑保留');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

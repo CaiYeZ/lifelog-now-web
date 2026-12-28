@@ -448,6 +448,31 @@ export function useLifeLog() {
   }, [applyEntries, applyLegacyDocuments, refreshPending, restoreBackground]);
 
   useEffect(() => {
+    if (!ready) return;
+    const resume = () => {
+      if (document.visibilityState === 'hidden') return;
+      refreshPending();
+      // The write token is reserved before commit. Compare inside the same
+      // lock as the writer, and never trust a matching token without locks.
+      void withWriteLock(async () => {
+        const current = localStorage.getItem(WRITE_KEY);
+        if (navigator.locks && current && current === lastWrite.current) return;
+        await refreshFromRepository();
+      });
+    };
+    window.addEventListener('focus', resume);
+    window.addEventListener('online', resume);
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('online', resume);
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [ready, refreshFromRepository, refreshPending, withWriteLock]);
+
+  useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel('lifelog-web-tabs');
     channelRef.current = channel;
