@@ -38,6 +38,17 @@ import { ActivityHeatmap } from './ActivityHeatmap';
 import { RichText } from './RichText';
 
 type ModeFilter = 'all' | LogMode | 'legacy';
+export interface ReviewReturn {
+  key: string;
+  top: number;
+  locationFilter: string;
+  modeFilter: ModeFilter;
+  yearFilter: string;
+  openMonth: string | null;
+  closedYears: Set<string>;
+  searchLimit: number;
+}
+
 const SEARCH_PAGE_SIZE = 40;
 
 function snippetFor(entry: Entry): string {
@@ -70,7 +81,7 @@ function dayCard(
     document ? `${countLegacyTimeBlocks(document.content)} 个时间块 · 历史原稿` : ''
   ].filter(Boolean).join(' · ');
   return (
-    <button key={day} type="button" className="day-card" onClick={() => onOpenDay(day)}>
+    <button key={day} type="button" className="day-card" data-review-key={`day-${day}`} onClick={() => onOpenDay(day)}>
       <span className={`day-card-date day-card-date-${last?.mode ?? 'legacy'}`}>
         <strong>{String(dateNumber).padStart(2, '0')}</strong>
         <small>{weekday}</small>
@@ -85,19 +96,23 @@ function dayCard(
 }
 
 function MonthDaysPanel({
+  restoring,
   month,
   dayMap,
   legacyByDay,
   onOpenDay
 }: {
+  restoring: boolean;
   month: ArchiveMonth;
   dayMap: Map<string, Entry[]>;
   legacyByDay: Map<string, LegacyDocument>;
   onOpenDay: (dayKey: string) => void;
 }) {
-  const [shown, setShown] = useState(false);
+  const [returning] = useState(restoring);
+  const [shown, setShown] = useState(returning);
   const panelRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (returning) return;
     const panel = panelRef.current;
     const grid = panel?.parentElement?.querySelector<HTMLElement>('.month-grid');
     if (panel && grid) {
@@ -115,9 +130,9 @@ function MonthDaysPanel({
     }
     const frame = window.requestAnimationFrame(() => setShown(true));
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [returning]);
   useEffect(() => {
-    if (!shown) return;
+    if (returning || !shown) return;
     // The page is already aligned and the reveal is the only motion left;
     // settle keyboard focus on the first card without scrolling again.
     const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 400;
@@ -127,7 +142,7 @@ function MonthDaysPanel({
       firstCard.focus({ preventScroll: true });
     }, 360);
     return () => window.clearTimeout(timer);
-  }, [shown]);
+  }, [returning, shown]);
   return (
     <div
       ref={panelRef}
@@ -150,12 +165,16 @@ function MonthDaysPanel({
 }
 
 export function ReviewView({
+  restore,
+  onRemember,
   api,
   todayKey,
   query,
   onQueryChange,
   onOpenDay
 }: {
+  restore: ReviewReturn | null;
+  onRemember: (state: ReviewReturn) => void;
   api: LifeLogApi;
   todayKey: string;
   query: string;
@@ -173,12 +192,12 @@ export function ReviewView({
   const allDays = useMemo(() => [...activity.keys()].sort().reverse(), [activity]);
   const earliestDay = allDays.at(-1) ?? null;
 
-  const [locationFilter, setLocationFilter] = useState('all');
-  const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [yearFilter, setYearFilter] = useState('all');
-  const [openMonth, setOpenMonth] = useState<string | null>(null);
-  const [closedYears, setClosedYears] = useState<Set<string>>(() => new Set());
-  const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE_SIZE);
+  const [locationFilter, setLocationFilter] = useState(restore?.locationFilter ?? 'all');
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(restore?.modeFilter ?? 'all');
+  const [yearFilter, setYearFilter] = useState(restore?.yearFilter ?? 'all');
+  const [openMonth, setOpenMonth] = useState<string | null>(restore?.openMonth ?? null);
+  const [closedYears, setClosedYears] = useState<Set<string>>(() => restore?.closedYears ?? new Set());
+  const [searchLimit, setSearchLimit] = useState(restore?.searchLimit ?? SEARCH_PAGE_SIZE);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -254,9 +273,12 @@ export function ReviewView({
     [archiveYears, openMonth]
   );
 
+  const filterKey = JSON.stringify([locationFilter, modeFilter, needle, yearFilter]);
+  const previousFilter = useRef(filterKey);
   useEffect(() => {
-    setSearchLimit(SEARCH_PAGE_SIZE);
-  }, [locationFilter, modeFilter, needle, yearFilter]);
+    if (previousFilter.current !== filterKey) setSearchLimit(SEARCH_PAGE_SIZE);
+    previousFilter.current = filterKey;
+  }, [filterKey]);
 
   useEffect(() => {
     const dialog = filterDialogRef.current;
@@ -326,7 +348,15 @@ export function ReviewView({
   };
 
   return (
-    <div className="single-view review-view">
+    <div className="single-view review-view" onClickCapture={event => {
+      const card = (event.target as Element).closest<HTMLElement>('[data-review-key]');
+      if (!card?.dataset.reviewKey) return;
+      onRemember({
+        key: card.dataset.reviewKey,
+        top: Math.max(0, card.getBoundingClientRect().top),
+        locationFilter, modeFilter, yearFilter, openMonth, closedYears, searchLimit
+      });
+    }}>
       <header className="view-heading review-heading">
         <div>
           <span className="eyebrow" aria-hidden="true">READ IT AGAIN</span>
@@ -466,6 +496,7 @@ export function ReviewView({
                       <button
                         key={`legacy-${result.id}`}
                         type="button"
+                        data-review-key={`legacy-${result.id}`}
                         className="search-result-card is-legacy"
                         onClick={() => onOpenDay(result.dayKey, { query: query.trim() })}
                       >
@@ -496,6 +527,7 @@ export function ReviewView({
                     <button
                       key={entry.id}
                       type="button"
+                      data-review-key={`entry-${entry.id}`}
                       className="search-result-card"
                       onClick={() => onOpenDay(entry.dayKey, { entryId: entry.id, query: query.trim() })}
                     >
@@ -571,6 +603,7 @@ export function ReviewView({
                       </div>
                       {openMonthData && openMonthData.year === yearGroup.year && (
                         <MonthDaysPanel
+                          restoring={!!restore}
                           key={openMonthData.key}
                           month={openMonthData}
                           dayMap={dayMap}
@@ -590,6 +623,7 @@ export function ReviewView({
               </div>
               {openMonthData && (
                 <MonthDaysPanel
+                  restoring={!!restore}
                   key={openMonthData.key}
                   month={openMonthData}
                   dayMap={dayMap}

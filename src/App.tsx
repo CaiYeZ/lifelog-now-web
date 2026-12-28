@@ -11,7 +11,7 @@ import {
 import { CaptureView } from './components/CaptureView';
 import { BackgroundDock } from './components/BackgroundDock';
 import { TodayView } from './components/TodayView';
-import { ReviewView } from './components/ReviewView';
+import { ReviewView, type ReviewReturn } from './components/ReviewView';
 import { SettingsView } from './components/SettingsView';
 import { Toast, type ToastMessage, type ToastTone } from './components/Toast';
 import { currentDayKey, formatShortDate, formatDayTitle, parseDateKey } from './domain/time';
@@ -61,6 +61,7 @@ export default function App() {
   const api = useLifeLog();
   const [initialRoute] = useState(readRoute);
   const [view, setView] = useState<AppView>(initialRoute.view);
+  const [reviewReturn, setReviewReturn] = useState<ReviewReturn | null>(null);
   const [reviewQuery, setReviewQuery] = useState(initialRoute.query);
   const boundary = api.settings.dayBoundaryHour;
   const [todayKey, setTodayKey] = useState(() => currentDayKey(new Date(), boundary));
@@ -125,6 +126,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // Accept old shared search links without keeping the term in the address bar.
+    if (view === 'review' && window.location.hash.includes('?')) {
+      window.history.replaceState(null, '', '#/review');
+    }
+    // Consume the in-memory bookmark once. Measure the card in the new layout.
+    if (view === 'review' && reviewReturn) {
+      setReviewReturn(null);
+      const card = document.querySelector<HTMLElement>(
+        `[data-review-key="${CSS.escape(reviewReturn.key)}"]`
+      );
+      if (card) {
+        card.focus({ preventScroll: true });
+        const rect = card.getBoundingClientRect();
+        const top = Math.min(reviewReturn.top, Math.max(0, innerHeight - rect.height - 90));
+        window.scrollBy({ top: rect.top - top, behavior: 'instant' });
+        return;
+      }
+    }
     // Reset immediately on a view change. A lingering smooth scroll would
     // fight later in-page motion such as opening a month.
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
@@ -147,7 +166,7 @@ export default function App() {
       const route = readRoute();
       setView(route.view);
       if (route.view === 'today' || route.view === 'capture') setPinnedDay(route.dayKey);
-      if (route.view === 'review') setReviewQuery(route.query);
+      if (route.view === 'review' && route.query) setReviewQuery(route.query);
     };
     window.addEventListener('popstate', syncFromUrl);
     window.addEventListener('hashchange', syncFromUrl);
@@ -160,17 +179,14 @@ export default function App() {
   const writeRoute = useCallback((
     nextView: AppView,
     dayKey: string | null,
-    replace = false,
-    query = ''
+    replace = false
   ) => {
     const dated = nextView === 'capture' || nextView === 'today';
     const date = dayKey ?? todayKey;
     const state = dated && !dayKey ? { followingDay: date } : null;
     const hash = dated
       ? `#/${nextView}/${date}`
-      : nextView === 'review' && query.trim()
-        ? `#/review?q=${encodeURIComponent(query)}`
-        : `#/${nextView}`;
+      : `#/${nextView}`;
     window.history[replace || window.location.hash === hash ? 'replaceState' : 'pushState'](state, '', hash);
   }, [todayKey]);
 
@@ -186,18 +202,13 @@ export default function App() {
     setPinnedDay(day);
     setView(next);
     setDayHighlight(null);
-    writeRoute(next, day, false, reviewQuery);
+    writeRoute(next, day);
   };
 
   const changeDay = (dayKey: string | null, replace = true) => {
     setPinnedDay(dayKey);
     setDayHighlight(null);
     if (view === 'capture' || view === 'today') writeRoute(view, dayKey, replace);
-  };
-
-  const changeReviewQuery = (value: string) => {
-    setReviewQuery(value);
-    if (view === 'review') writeRoute('review', selectedDay, true, value);
   };
 
   const openDay = useCallback((dayKey: string, target: Omit<DayHighlight, 'dayKey'> = {}) => {
@@ -436,8 +447,10 @@ export default function App() {
           <ReviewView
             api={api}
             todayKey={todayKey}
+            restore={reviewReturn}
+            onRemember={setReviewReturn}
             query={reviewQuery}
-            onQueryChange={changeReviewQuery}
+            onQueryChange={setReviewQuery}
             onOpenDay={openDay}
           />
         )}

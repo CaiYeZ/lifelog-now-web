@@ -1759,7 +1759,7 @@ try {
   await desktopPage.goBack();
   await desktopPage.locator('h1').filter({ hasText: '重读，是另一半。' }).waitFor();
   assert.equal(await desktopPage.getByPlaceholder('搜一个词，回到那一天…').inputValue(), '原文原样');
-  assert.match(desktopPage.url(), /#\/review\?q=/);
+  assert.match(desktopPage.url(), /#\/review$/);
   await desktopPage.getByPlaceholder('搜一个词，回到那一天…').fill('');
   assert.match(desktopPage.url(), /#\/review$/);
   pass('重读搜索同时覆盖新版记录与历史原稿，并能回到原稿所在的那一天');
@@ -3020,6 +3020,50 @@ try {
     await check('2026-12-23');
     await day.close();
     pass('凌晨按归属日限制日期，触控和键盘可跳至闰日、取消并返回今天');
+  }
+
+  {
+    const review = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    watch(review, '重读返回');
+    await review.goto(BASE);
+    for (let i = 0; i < 12; i++) {
+      await review.fill('#items-input', '晴天读书' + i);
+      await review.fill('#location-input', '书屋');
+      await review.press('#items-input', 'Control+Enter');
+      await review.waitForFunction(() => document.querySelector('#items-input').value === '');
+    }
+    const nav = review.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /重读/ });
+    await nav.click();
+    const location = review.locator('.location-filter select:visible');
+    await location.selectOption('书屋');
+    const search = review.getByPlaceholder('搜一个词，回到那一天…');
+    await search.fill('晴天');
+    const card = review.locator('.search-result-card').nth(9);
+    for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) {
+      await review.setViewportSize({ width, height });
+      await card.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      const before = await card.boundingBox();
+      await card.click();
+      await review.waitForSelector('.day-panel');
+      await review.goBack();
+      await review.waitForSelector('.search-result-card:focus');
+      assert.equal(await search.inputValue(), '晴天');
+      assert.equal(await review.locator('.review-active-filter').count(), 1);
+      assert.match(review.url(), /#\/review$/);
+      assert.ok(Math.abs((await card.boundingBox()).y - before.y) < 2);
+    }
+    await search.fill('');
+    await review.click('.month-card:not(.is-empty):visible');
+    await review.click('.day-card');
+    await review.waitForSelector('.day-panel');
+    await review.setViewportSize({ width: 1440, height: 900 });
+    await nav.click();
+    await review.waitForSelector('.day-card:focus');
+    assert.equal(await location.inputValue(), '书屋');
+    await location.selectOption('all');
+    assert.equal(await location.inputValue(), 'all');
+    await review.close();
+    pass('重读三端返回保留筛选与结果位置，跨布局返回展开日卡，搜索词不进入网址');
   }
 
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
