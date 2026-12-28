@@ -2910,6 +2910,45 @@ try {
     pass('三端导航和落笔在断点与旋转后不遮挡，输入焦点、键盘导航和草稿保留');
   }
 
+  {
+    const phone = await browser.newPage({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+    watch(phone, '手机落笔首屏');
+    await phone.clock.setFixedTime(new Date('2026-10-17T17:42:12+08:00'));
+    await phone.goto(BASE);
+    const items = phone.locator('#items-input');
+    await items.fill('散步到河边');
+    await phone.locator('#note-input').fill('落日映在水面');
+    for (const [width, height] of [[320, 568], [360, 740], [375, 812], [390, 844], [430, 932], [640, 360], [844, 390]]) {
+      await phone.setViewportSize({ width, height });
+      await phone.evaluate(() => window.scrollTo(0, 0));
+      const bounds = await phone.evaluate(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        const save = rect('.composer-card button[type=submit]');
+        const backfill = rect('.backfill-toggle');
+        return {
+          fits: document.documentElement.scrollWidth <= innerWidth && backfill.right <= rect('.composer-card').right,
+          input: rect('#items-input').top,
+          saveVisible: save.bottom <= rect('.mobile-nav').top,
+          target: backfill.height
+        };
+      });
+      assert.ok(bounds.fits && bounds.target >= 44 && bounds.input < 370, JSON.stringify({ width, bounds }));
+      if (height >= 812) assert.ok(bounds.saveVisible, '保存按钮应完整显示在底部导航上方');
+    }
+    await phone.setViewportSize({ width: 320, height: 568 });
+    await phone.locator('.backfill-toggle').tap();
+    assert.ok((await phone.locator('#backfill-date').boundingBox()).width >= 180);
+    await phone.locator('#backfill-time').fill('15:30');
+    await phone.reload();
+    assert.equal(await items.inputValue(), '散步到河边');
+    assert.equal(await phone.locator('#note-input').inputValue(), '落日映在水面');
+    assert.equal(await phone.locator('#backfill-time').inputValue(), '15:30');
+    await items.press('Control+Enter');
+    await toast(phone, '已补记到');
+    await phone.close();
+    pass('手机落笔首屏时钟与补记按钮不越界，旋转、刷新与快捷键补记保留内容');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
