@@ -35,6 +35,16 @@ export class LifeLogRepository {
     return new LifeLogRepository(db, name);
   }
 
+  async exportSnapshot() {
+    const tx = this.db.transaction(['entries', 'legacyDocuments'], 'readonly');
+    const [entries, legacyDocuments] = await Promise.all([
+      tx.objectStore('entries').getAll(),
+      tx.objectStore('legacyDocuments').getAll(),
+      tx.done
+    ]);
+    return { entries, legacyDocuments };
+  }
+
   async all(): Promise<Entry[]> {
     return this.db.getAll('entries');
   }

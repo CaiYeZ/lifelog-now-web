@@ -179,20 +179,20 @@ export function SettingsView({
     }
   };
 
-  const exportBackup = () => {
-    if (!hasRecords) {
-      showToast('本机还没有可备份的记录。', 'info');
-      return;
+  const exportBackup = async () => {
+    try {
+      const { entries, legacyDocuments } = await api.readExportSnapshot('json');
+      if (!entries.length && !legacyDocuments.length) {
+        showToast('本机还没有可备份的记录。', 'info');
+        return;
+      }
+      const backup = makeBackupFile(entries, Date.now(), legacyDocuments, readPortablePreferences());
+      downloadBackup(backup, currentDayKey(new Date(), 0));
+      api.updateSettings({ lastBackupAt: Date.now() });
+      showToast(`已导出 ${backup.entries.length} 条记录、${backup.legacyDocuments.length} 份历史原稿的完整备份。`);
+    } catch (error) {
+      showToast(`导出失败：${messageOf(error)}`, 'error');
     }
-    const backup = makeBackupFile(
-      api.entries,
-      Date.now(),
-      api.allLegacyDocuments,
-      readPortablePreferences()
-    );
-    downloadBackup(backup, currentDayKey(new Date(), 0));
-    api.updateSettings({ lastBackupAt: Date.now() });
-    showToast(`已导出 ${backup.entries.length} 条记录、${backup.legacyDocuments.length} 份历史原稿的完整备份。`);
   };
 
   const importBackup = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -218,13 +218,14 @@ export function SettingsView({
   };
 
   const exportZip = async () => {
-    if (!api.entries.some(entry => entry.deletedAt === null)) {
-      showToast('还没有可导出的日志。', 'info');
-      return;
-    }
     setBusy('zip');
     try {
-      const blob = await buildMarkdownArchive(api.entries);
+      const { entries } = await api.readExportSnapshot('markdown');
+      if (!entries.some(entry => entry.deletedAt === null)) {
+        showToast('还没有可导出的日志。', 'info');
+        return;
+      }
+      const blob = await buildMarkdownArchive(entries);
       downloadBlob(blob, `lifelog-markdown-${currentDayKey(new Date(), 0)}.zip`);
       showToast('已打包 Markdown。它只是新日志的导出，不会改动原有 Lifelogs。');
     } catch (error) {
@@ -235,10 +236,6 @@ export function SettingsView({
   };
 
   const chooseFolderForExport = async () => {
-    if (!api.entries.some(entry => entry.deletedAt === null)) {
-      showToast('还没有可导出的日志。', 'info');
-      return;
-    }
     setBusy('folder');
     try {
       const directory = await chooseMarkdownDirectory();
@@ -246,7 +243,8 @@ export function SettingsView({
         showToast('这个浏览器不支持选择文件夹，请改用 ZIP。', 'info');
         return;
       }
-      const plan = await planMarkdownExport(api.entries, directory);
+      const { entries } = await api.readExportSnapshot('markdown');
+      const plan = await planMarkdownExport(entries, directory);
       if (!plan.total) {
         showToast('还没有可导出的日志。', 'info');
         return;

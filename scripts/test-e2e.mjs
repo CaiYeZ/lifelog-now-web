@@ -2744,6 +2744,47 @@ try {
   await dbPage.close();
   pass('打开或读取记录库失败不会显示空库，重试后原记录、待同步计数与落笔草稿保留');
 
+  {
+    const ctx = await browser.newContext();
+    const writer = await ctx.newPage();
+    const exporter = await ctx.newPage();
+    watch(writer, '导出前写入');
+    watch(exporter, '无跨页通知导出');
+    await exporter.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }));
+    await writer.goto(BASE);
+    const save = async text => {
+      await writer.locator('#items-input').fill(text);
+      await writer.locator('.composer-card button[type=submit]').click();
+      await writer.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+    };
+    await save('待删除样本');
+    await exporter.goto(BASE + '#/settings');
+    await exporter.getByRole('button', { name: '导出 JSON' }).waitFor();
+    await save('新增样本');
+    await writer.goto(BASE + '#/today');
+    const row = writer.locator('.agenda-row').filter({ hasText: '待删除样本' });
+    await row.click();
+    await writer.getByRole('button', { name: '删除', exact: true }).click();
+    await writer.locator('.agenda-delete-confirm .danger-button').click();
+    await row.waitFor({ state: 'detached' });
+    const download = async name => {
+      const [file] = await Promise.all([
+        exporter.waitForEvent('download'), exporter.getByRole('button', { name }).click()
+      ]);
+      return fs.readFileSync(await file.path());
+    };
+    const rows = JSON.parse((await download('导出 JSON')).toString('utf8')).entries;
+    const archive = await JSZip.loadAsync(await download(/下载 ZIP/));
+    const body = (await Promise.all(archive.file(/\.md$/).map(file => file.async('string')))).join('');
+    assert.equal(rows.length, 2);
+    assert.equal(rows.filter(row => row.deletedAt !== null).length, 1);
+    assert.match(JSON.stringify(rows.find(row => row.deletedAt === null)), /新增样本/);
+    assert.match(body, /新增样本/);
+    assert.doesNotMatch(body, /待删除样本/);
+    pass('没有跨页通知时，JSON 保留删除标记，Markdown ZIP 只导出最新有效记录');
+    await ctx.close();
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

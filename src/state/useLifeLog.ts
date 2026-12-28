@@ -657,6 +657,17 @@ export function useLifeLog() {
     [applyEntries, applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
+  const readExportSnapshot = useCallback(async (format: 'json' | 'markdown') => {
+    const repo = repositoryRef.current;
+    if (!repo) throw new Error('本机记录库尚未准备好。');
+    if (format === 'markdown') return { entries: sortEntries(await repo.all()), legacyDocuments: [] };
+    const { entries, legacyDocuments } = await repo.exportSnapshot();
+    return {
+      entries: sortEntries(entries),
+      legacyDocuments: legacyDocuments.sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+    };
+  }, []);
+
   const importBackupText = useCallback(
     async (text: string) => {
       let value: unknown;
@@ -909,6 +920,7 @@ export function useLifeLog() {
     removeExisting,
     activeBackground,
     stopBackground,
+    readExportSnapshot,
     importBackupText,
     importLegacyDocuments,
     removeLegacyDocument,
