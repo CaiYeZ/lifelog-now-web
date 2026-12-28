@@ -169,7 +169,9 @@ function sameTarget(a: LocalSettings, b: LocalSettings): boolean {
     a.driveFolderName === b.driveFolderName;
 }
 
-function readSessionToken({ googleClientId: clientId, driveRevision }: LocalSettings): string | null {
+type DriveSession = { accessToken: string; expiresAt: number };
+
+function readSessionToken({ googleClientId: clientId, driveRevision }: LocalSettings): DriveSession | null {
   if (!clientId.trim()) return null;
   try {
     const raw = sessionStorage.getItem(TOKEN_KEY);
@@ -178,26 +180,25 @@ function readSessionToken({ googleClientId: clientId, driveRevision }: LocalSett
     if (
       typeof saved.accessToken !== 'string' ||
       typeof saved.expiresAt !== 'number' ||
-      saved.expiresAt <= Date.now() + 30_000 ||
+      !Number.isFinite(saved.expiresAt) || saved.expiresAt <= Date.now() ||
       saved.driveRevision !== driveRevision ||
       saved.clientId !== clientId.trim()
     ) {
       sessionStorage.removeItem(TOKEN_KEY);
       return null;
     }
-    return saved.accessToken;
+    return { accessToken: saved.accessToken, expiresAt: saved.expiresAt };
   } catch {
     return null;
   }
 }
 
-function storeSessionToken(accessToken: string, expiresIn: number, clientId: string, driveRevision?: string): void {
+function storeSessionToken(session: DriveSession, clientId: string, driveRevision?: string): void {
   try {
     sessionStorage.setItem(
       TOKEN_KEY,
       JSON.stringify({
-        accessToken,
-        expiresAt: Date.now() + expiresIn * 1_000,
+        ...session,
         driveRevision,
         clientId: clientId.trim()
       })
@@ -230,11 +231,12 @@ export function useLifeLog() {
 
   const [initialToken] = useState(() => readSessionToken(settings));
   const [online, setOnline] = useState(() => navigator.onLine);
-  const [connected, setConnected] = useState(() => Boolean(initialToken));
+  const [session, setSession] = useState(initialToken);
+  const connected = Boolean(session);
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
   const lastAutoPullRef = useRef(0);
-  const tokenRef = useRef<string | null>(initialToken);
+  const tokenRef = useRef(initialToken);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncWarnings, setSyncWarnings] = useState<string[]>([]);
   const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
@@ -315,15 +317,41 @@ export function useLifeLog() {
     setDirtyState(count > 0 || localStorage.getItem(DIRTY_KEY) === '1');
   }, []);
 
+  const clearSession = useCallback(() => {
+    tokenRef.current = null;
+    setSession(null);
+    try {
+      sessionStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // In-memory access has already been cleared.
+    }
+  }, []);
+
+  const expireSession = useCallback(() => {
+    if (tokenRef.current && tokenRef.current.expiresAt <= Date.now()) {
+      clearSession();
+      setSyncError('Drive 授权已到期。记录仍在本机，点击连接 Drive 并同步即可继续。');
+    }
+  }, [clearSession]);
+
+  useEffect(() => {
+    if (!session) return;
+    // Background tabs and installed apps can sleep through the timer.
+    const timer = window.setTimeout(expireSession, Math.max(0, session.expiresAt - Date.now()));
+    window.addEventListener('focus', expireSession);
+    window.addEventListener('pageshow', expireSession);
+    document.addEventListener('visibilitychange', expireSession);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', expireSession);
+      window.removeEventListener('pageshow', expireSession);
+      document.removeEventListener('visibilitychange', expireSession);
+    };
+  }, [session, expireSession]);
+
   const applySettings = useCallback((next: LocalSettings) => {
     if (!sameTarget(next, settingsRef.current)) {
-      tokenRef.current = null;
-      try {
-        sessionStorage.removeItem(TOKEN_KEY);
-      } catch {
-        // The in-memory credential is already gone.
-      }
-      setConnected(false);
+      clearSession();
       setSyncError(null);
       setSyncWarnings([]);
       setLastSyncSummary(null);
@@ -332,7 +360,7 @@ export function useLifeLog() {
     }
     settingsRef.current = next;
     setSettings(next);
-  }, []);
+  }, [clearSession]);
 
   useEffect(() => {
     // A successful upload in another tab may clear the counter without a row change.
@@ -776,7 +804,7 @@ export function useLifeLog() {
     [applyLegacyDocuments, markLocalChange, notifyPeers, withWriteLock]
   );
 
-  const runSync = useCallback(async (target: LocalSettings, lease?: SyncLease): Promise<SyncResult> => {
+  const runSync = useCallback(async (target: LocalSettings, interactive: boolean, lease?: SyncLease): Promise<SyncResult> => {
     if (syncingRef.current) throw new Error('正在同步，请稍候。');
     if (!navigator.onLine) throw new Error('现在离线。记录仍保存在本机，联网后再同步。');
     const ensureCurrent = () => {
@@ -793,21 +821,25 @@ export function useLifeLog() {
     const repo = repositoryRef.current;
     if (!repo) throw new Error('本机记录库尚未准备好。');
 
+    // Recheck after waiting for another tab. Automatic sync must never open OAuth.
+    expireSession();
+    if (!interactive && !tokenRef.current) throw new Error('请先连接 Drive。');
     syncingRef.current = true;
     setSyncing(true);
     setSyncError(null);
     setSyncWarnings([]);
     const startPendingSaves = sharedPendingSaves(settingsRef.current.syncEveryRecords);
     try {
-      let token = tokenRef.current;
+      let token = tokenRef.current?.accessToken;
       if (!token) {
         const grant = await fetchDriveAccessToken(clientId);
         ensureCurrent();
         token = grant.accessToken;
-        tokenRef.current = token;
-        storeSessionToken(token, grant.expiresIn, clientId, target.driveRevision);
+        const next = { accessToken: token, expiresAt: Date.now() + grant.expiresIn * 1_000 };
+        tokenRef.current = next;
+        setSession(next);
+        storeSessionToken(next, clientId, target.driveRevision);
       }
-      setConnected(true);
       failedAutoSyncRef.current = null;
       const remote = new GoogleDriveRemote(token, target.driveFolderName.trim() || 'Lifelog 同步', (url, init) => {
         ensureCurrent();
@@ -831,13 +863,7 @@ export function useLifeLog() {
       } catch (error) {
         ensureCurrent();
         if (error instanceof DriveRequestError && error.status === 401) {
-          tokenRef.current = null;
-          try {
-            sessionStorage.removeItem(TOKEN_KEY);
-          } catch {
-            // The token is already forgotten in memory.
-          }
-          setConnected(false);
+          clearSession();
         }
         throw error;
       }
@@ -874,11 +900,11 @@ export function useLifeLog() {
       syncingRef.current = false;
       setSyncing(false);
     }
-  }, [applyEntries, applyLegacyDocuments, applySettings, setDirtyFlag, setPendingSaves, updateSettings, notifyPeers, withWriteLock]);
+  }, [applyEntries, applyLegacyDocuments, applySettings, clearSession, expireSession, setDirtyFlag, setPendingSaves, updateSettings, notifyPeers, withWriteLock]);
 
-  const syncWithDrive = useCallback(async (): Promise<SyncResult> => {
+  const syncWithDrive = useCallback(async (interactive = true): Promise<SyncResult> => {
     const target = settingsRef.current;
-    return withDriveSyncLock(lease => runSync(target, lease));
+    return withDriveSyncLock(lease => runSync(target, interactive, lease));
   }, [runSync]);
 
   useEffect(() => {
@@ -888,7 +914,7 @@ export function useLifeLog() {
     if (failedAutoSyncRef.current === signature) return;
     const timer = window.setTimeout(() => {
       if (!tokenRef.current) return;
-      void syncWithDrive().catch(() => {
+      void syncWithDrive(false).catch(() => {
         // Keep the pending saves for the next save, reconnect or manual sync,
         // but do not spin on the same failed batch every second.
         failedAutoSyncRef.current =
@@ -925,7 +951,7 @@ export function useLifeLog() {
         return;
       }
       lastAutoPullRef.current = Date.now();
-      void syncWithDrive().catch(() => undefined);
+      void syncWithDrive(false).catch(() => undefined);
     };
     const initialTimer = window.setTimeout(pullIfDue, 500);
     const onVisibility = () => {

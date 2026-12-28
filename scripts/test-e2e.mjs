@@ -3048,6 +3048,60 @@ try {
   pass('无 Web Locks 时两页同步互斥，上传中新增记录保留，网络失败后可重试');
   await lockContext.close();
 
+  {
+    const ctx = await browser.newContext();
+    await ctx.route('https://**/*', route => route.abort());
+    const tab = await ctx.newPage();
+    watch(tab, 'Drive 会话到期');
+    await tab.addInitScript(() => {
+      localStorage.setItem('lifelog.settings.v1', JSON.stringify({ googleClientId: 'mock' }));
+      const now = Date.now;
+      window.shift = 0;
+      Date.now = () => now() + window.shift;
+      window.prompts = 0;
+      window.calls = 0;
+      window.google = { accounts: { oauth2: { initTokenClient: ({ callback }) => ({
+        requestAccessToken() {
+          window.prompts++;
+          callback({ access_token: 'fake', expires_in: 3600 });
+        }
+      }) } } };
+      const original = window.fetch.bind(window);
+      window.fetch = async (url, init) => {
+        if (!String(url).startsWith('https://www.googleapis.com/')) return original(url, init);
+        window.calls++;
+        if (window.fail) return Response.json({}, { status: 503 });
+        if (String(url).includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+        return Response.json({ files: [], id: 'snapshot' });
+      };
+    });
+    await tab.goto(BASE + '#/settings');
+    const button = name => tab.locator('.settings-view button').filter({ hasText: name });
+    const connect = button('连接 Drive 并同步');
+    const sync = button('立即同步');
+    await connect.click();
+    await sync.waitFor();
+    await tab.reload();
+    await sync.waitFor();
+    await tab.evaluate(() => { window.fail = true; });
+    await sync.click();
+    await tab.waitForFunction(() => window.calls > 0);
+    await sync.waitFor();
+    const before = await tab.evaluate(() => {
+      window.fail = false;
+      window.shift = 3700000;
+      window.dispatchEvent(new Event('focus'));
+      return window.calls;
+    });
+    await connect.waitFor({ timeout: 3000 });
+    assert.deepEqual(await tab.evaluate(() => [window.calls, window.prompts]), [before, 0]);
+    await connect.click();
+    await sync.waitFor();
+    assert.equal(await tab.evaluate(() => window.prompts), 1);
+    await ctx.close();
+    pass('刷新复用 Drive 会话，503 保留连接，休眠过期后不自动弹窗，点击一次重新连接');
+  }
+
   const syncContext = await browser.newContext();
   await syncContext.route('https://**/*', route => route.abort());
   const writer = await syncContext.newPage();
