@@ -843,6 +843,9 @@ export function useLifeLog() {
       failedAutoSyncRef.current = null;
       const remote = new GoogleDriveRemote(token, target.driveFolderName.trim() || 'Lifelog 同步', (url, init) => {
         ensureCurrent();
+        expireSession();
+        if (!tokenRef.current) throw new Error('Drive 授权已到期，请重新连接。');
+        if (!navigator.onLine) throw new Error('现在离线，请联网后再同步。');
         return fetch(url, lease ? { ...init, signal: lease.signal } : init);
       });
       let result: SyncResult;
@@ -875,12 +878,13 @@ export function useLifeLog() {
         setSyncError(message);
         throw new Error(message);
       }
-      // Everything uploaded is aligned with Drive. Saves made while this sync
-      // was running stay pending, so they can trigger the next sync at the
-      // configured frequency.
+      // Saves made during upload stay pending for the next sync.
       await withWriteLock(async () => {
         ensureCurrent();
-        updateSettings({ lastSyncAt: Date.now(), lastSyncDevices: result.devices });
+        // A confirmed upload settles local saves even if a peer was skipped.
+        if (!result.partialMessage) {
+          updateSettings({ lastSyncAt: Date.now(), lastSyncDevices: result.devices });
+        }
         const count = sharedPendingSaves(settingsRef.current.syncEveryRecords);
         const remaining = Math.max(0, count - startPendingSaves);
         setPendingSaves(remaining);
@@ -889,7 +893,7 @@ export function useLifeLog() {
       ensureCurrent();
       failedAutoSyncRef.current = null;
       setLastSyncSummary(
-        `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`
+        result.partialMessage ?? `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`
       );
       return result;
     } catch (error) {

@@ -13,6 +13,28 @@ import {
   type SnapshotRemote
 } from './drive';
 
+describe('snapshot download retries', () => {
+  it.each([401, 403, 404])('does not retry HTTP %i', async status => {
+    let reads = 0;
+    const remote = new GoogleDriveRemote('mock', 'folder', async () => {
+      reads++;
+      return Response.json({}, { status });
+    });
+    await expect(remote.download('peer')).rejects.toMatchObject({ status });
+    expect(reads).toBe(1);
+  });
+
+  it('retries a failed network read', async () => {
+    let reads = 0;
+    const remote = new GoogleDriveRemote('mock', 'folder', async () => {
+      if (++reads === 1) throw new TypeError('Failed to fetch');
+      return new Response('snapshot');
+    });
+    await expect(remote.download('peer')).resolves.toBe('snapshot');
+    expect(reads).toBe(2);
+  });
+});
+
   it('retries first upload with metadata and content in one request', async () => {
     const name = snapshotName('A');
     let attempts = 0;

@@ -169,6 +169,10 @@ export function SettingsView({
     setBusy('sync');
     try {
       const result = await api.syncWithDrive();
+      if (result.partialMessage) {
+        showToast(result.partialMessage, 'info');
+        return;
+      }
       showToast(
         `同步完成：本机快照已上传${result.conflicts ? `，保留了 ${result.conflicts} 处并行修改` : ''}。`
       );

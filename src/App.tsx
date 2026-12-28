@@ -239,6 +239,10 @@ export default function App() {
     }
     try {
       const result = await api.syncWithDrive();
+      if (result.partialMessage) {
+        showToast(result.partialMessage, 'info');
+        return;
+      }
       showToast(
         result.conflicts
           ? `同步完成，保留了 ${result.conflicts} 处并行修改。`

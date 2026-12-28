@@ -3102,6 +3102,54 @@ try {
     pass('刷新复用 Drive 会话，503 保留连接，休眠过期后不自动弹窗，点击一次重新连接');
   }
 
+  {
+    const ctx = await browser.newContext();
+    await ctx.route('https://**/*', route => route.abort());
+    const tab = await ctx.newPage();
+    watch(tab, '快照下载重试');
+    await tab.addInitScript(() => {
+      localStorage.setItem('lifelog.settings.v1', JSON.stringify({ googleClientId: 'mock' }));
+      sessionStorage.setItem('lifelog.driveToken.v1', JSON.stringify({
+        clientId: 'mock', accessToken: 'mock', expiresAt: Date.now() + 3600000
+      }));
+      window.reads = window.uploads = 0;
+      const original = window.fetch.bind(window);
+      window.fetch = async (url, init) => {
+        const path = String(url);
+        if (!path.startsWith('https://www.googleapis.com/')) return original(url, init);
+        if (path.includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+        if (path.includes('/upload/')) {
+          window.uploads++;
+          return Response.json({ id: 'local' });
+        }
+        if (!path.includes('alt=media')) return Response.json({
+          files: [{ id: 'other', name: 'lifelog-device-other.json' }]
+        });
+        window.reads++;
+        if (window.reads !== 2) return Response.json({}, { status: 503 });
+        return Response.json({ app: 'lifelog-now-sync', schema: 1, deviceId: 'other',
+          deviceName: '模拟平板', generatedAt: Date.now(), entries: [], legacyDocuments: [] });
+      };
+    });
+    await tab.goto(BASE + '#/settings');
+    const sync = tab.locator('.settings-view button').filter({ hasText: '立即同步' });
+    await tab.waitForFunction(() => window.uploads === 1);
+    await sync.waitFor();
+    const counts = () => tab.evaluate(() => [window.reads, window.uploads]);
+    const lastSync = () => tab.evaluate(() => JSON.parse(localStorage.getItem('lifelog.settings.v1')).lastSyncAt);
+    assert.deepEqual(await counts(), [2, 1]);
+    await tab.getByText('模拟平板', { exact: true }).first().waitFor();
+    const completed = await lastSync();
+    assert.ok(completed);
+    await sync.click();
+    await tab.locator('.sync-status-line').filter({ hasText: '部分同步' }).waitFor();
+    await sync.waitFor();
+    assert.deepEqual(await counts(), [5, 2]);
+    assert.equal(await lastSync(), completed);
+    await ctx.close();
+    pass('其他设备快照遇到 503 仅重试下载，恢复后只上传一次，重试耗尽提示部分同步并保留上次完整同步时间');
+  }
+
   const syncContext = await browser.newContext();
   await syncContext.route('https://**/*', route => route.abort());
   const writer = await syncContext.newPage();

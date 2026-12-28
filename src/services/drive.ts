@@ -25,6 +25,7 @@ export interface SyncResult {
   uploaded: boolean;
   fileCount: number;
   warnings: string[];
+  partialMessage?: string;
   uploadError?: string;
   devices: SyncDeviceInfo[];
 }
@@ -144,6 +145,9 @@ export async function synchronizeSnapshots(
       changedLocal,
       conflicts,
       uploaded: true,
+      partialMessage: warnings.length
+        ? `部分同步：本机快照已上传，${warnings.length} 份快照未合并。请检查提示后重试。`
+        : undefined,
       fileCount: files.length,
       warnings,
       devices: deviceList
@@ -293,7 +297,28 @@ export class GoogleDriveRemote implements SnapshotRemote {
     return files;
   }
 
+  // One remote per sync. Bound the total delay even with many failed files.
+  // Only retry idempotent reads, never replay an upload.
+  private readonly downloadDelays = [500, 1500];
+
   async download(id: string): Promise<string> {
+    const offline = () => globalThis.navigator?.onLine === false;
+    for (;;) {
+      try {
+        return await this.downloadOnce(id);
+      } catch (error) {
+        const transient = error instanceof TypeError || (error instanceof DriveRequestError &&
+          [408, 429, 500, 502, 503, 504].includes(error.status));
+        if (!transient || offline()) throw error;
+        const delay = this.downloadDelays.shift();
+        if (delay === undefined) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (offline()) throw error;
+      }
+    }
+  }
+
+  private async downloadOnce(id: string): Promise<string> {
     const response = await this.check(
       await this.fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`, {
         headers: this.headers()
