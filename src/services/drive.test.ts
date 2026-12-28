@@ -13,6 +13,29 @@ import {
   type SnapshotRemote
 } from './drive';
 
+describe('snapshot upload retries', () => {
+  it.each([401, 403, 404])('does not retry rejected PATCH %i', async status => {
+    let attempts = 0;
+    const remote = new GoogleDriveRemote('mock', 'folder', async () => {
+      attempts++;
+      return Response.json({}, { status });
+    });
+    await expect(remote.upload('mine', '{}', 'id')).rejects.toMatchObject({ status });
+    expect(attempts).toBe(1);
+  });
+
+  it('never replays an ambiguous create', async () => {
+    let creates = 0;
+    const remote = new GoogleDriveRemote('mock', 'folder', async (_, init) => {
+      if (init?.method !== 'POST') return Response.json({ files: [{ id: 'folder' }] });
+      creates++;
+      throw new TypeError('response lost');
+    });
+    await expect(remote.upload('mine', '{}')).rejects.toThrow('response lost');
+    expect(creates).toBe(1);
+  });
+});
+
 describe('snapshot download retries', () => {
   it.each([401, 403, 404])('does not retry HTTP %i', async status => {
     let reads = 0;

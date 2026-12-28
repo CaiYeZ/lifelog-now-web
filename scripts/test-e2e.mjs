@@ -3150,6 +3150,58 @@ try {
     pass('其他设备快照遇到 503 仅重试下载，恢复后只上传一次，重试耗尽提示部分同步并保留上次完整同步时间');
   }
 
+  {
+    const ctx = await browser.newContext();
+    await ctx.route('https://**/*', route => route.abort());
+    const tab = await ctx.newPage();
+    watch(tab, '自动补传');
+    await tab.addInitScript(() => {
+      localStorage.setItem('lifelog.settings.v1', JSON.stringify({ googleClientId: 'mock' }));
+      sessionStorage.setItem('lifelog.driveToken.v1', JSON.stringify({
+        clientId: 'mock', accessToken: 'mock', expiresAt: Date.now() + 3600000
+      }));
+      localStorage.setItem('lifelog.deviceId.v1', 'mine');
+      window.attempts = [];
+      window.snapshot = { app: 'lifelog-now-sync', schema: 1, deviceId: 'mine',
+        generatedAt: Date.now(), entries: [], legacyDocuments: [] };
+      const original = window.fetch.bind(window);
+      window.fetch = async (url, init) => {
+        const path = String(url);
+        if (!path.startsWith('https://www.googleapis.com/')) return original(url, init);
+        if (path.includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+        if (path.includes('/upload/')) {
+          window.attempts.push(init.method);
+          if (window.attempts.length === 2 || window.failAll) return Response.json({}, { status: 503 });
+          window.snapshot = JSON.parse(init.body);
+          return Response.json({ id: 'local' });
+        }
+        if (path.includes('alt=media')) return Response.json(window.snapshot);
+        return Response.json({ files: [{ id: 'local', name: 'lifelog-device-mine.json' }] });
+      };
+    });
+    await tab.goto(BASE);
+    await tab.waitForFunction(() => JSON.parse(localStorage.getItem('lifelog.settings.v1')).lastSyncAt);
+    const save = async text => {
+      await tab.locator('#items-input').fill(text);
+      await tab.locator('.composer-card button[type=submit]').click();
+      await tab.waitForFunction(() => window.attempts.length >= 2 && localStorage.getItem('lifelog.dirty.v1'));
+    };
+    await save('断网后自动补传');
+    await tab.waitForFunction(() => !localStorage.getItem('lifelog.dirty.v1'), null, { timeout: 7000 });
+    assert.deepEqual(await tab.evaluate(() => window.attempts), ['PATCH', 'PATCH', 'PATCH']);
+    assert.equal(await tab.evaluate(() => window.snapshot.entries.length), 1);
+    await tab.evaluate(() => { window.failAll = true; });
+    await save('持续故障仍留本机');
+    await tab.waitForFunction(() => window.attempts.length === 6, null, { timeout: 9000 });
+    await tab.waitForTimeout(1800);
+    assert.deepEqual(await tab.evaluate(() => [
+      window.attempts.length, localStorage.getItem('lifelog.pendingSaves.v1'),
+      Boolean(sessionStorage.getItem('lifelog.driveToken.v1'))
+    ]), [6, '1', true]);
+    await ctx.close();
+    pass('自动更新已有快照遇到 503 无需再保存即可补传，连续失败两次重试后停止并保留待同步记录');
+  }
+
   const syncContext = await browser.newContext();
   await syncContext.route('https://**/*', route => route.abort());
   const writer = await syncContext.newPage();

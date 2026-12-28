@@ -298,19 +298,22 @@ export class GoogleDriveRemote implements SnapshotRemote {
   }
 
   // One remote per sync. Bound the total delay even with many failed files.
-  // Only retry idempotent reads, never replay an upload.
   private readonly downloadDelays = [500, 1500];
 
-  async download(id: string): Promise<string> {
+  download(id: string): Promise<string> {
+    return this.retryTransient(() => this.downloadOnce(id), this.downloadDelays);
+  }
+
+  private async retryTransient<T>(request: () => Promise<T>, delays: number[]): Promise<T> {
     const offline = () => globalThis.navigator?.onLine === false;
     for (;;) {
       try {
-        return await this.downloadOnce(id);
+        return await request();
       } catch (error) {
         const transient = error instanceof TypeError || (error instanceof DriveRequestError &&
           [408, 429, 500, 502, 503, 504].includes(error.status));
         if (!transient || offline()) throw error;
-        const delay = this.downloadDelays.shift();
+        const delay = delays.shift();
         if (delay === undefined) throw error;
         await new Promise(resolve => setTimeout(resolve, delay));
         if (offline()) throw error;
@@ -349,7 +352,9 @@ export class GoogleDriveRemote implements SnapshotRemote {
       );
       return (await response.json()) as RemoteFile;
     }
-    const updated = await this.check(
+    // Only replace the same file with the same bytes under the current sync
+    // lock. A lost POST response does not prove that creation failed.
+    const updated = await this.retryTransient(async () => this.check(
       await this.fetchImpl(
         `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media&fields=id,name,modifiedTime`,
         {
@@ -359,7 +364,7 @@ export class GoogleDriveRemote implements SnapshotRemote {
         }
       ),
       '上传同步快照'
-    );
+    ), [1000, 2000]);
     return (await updated.json()) as RemoteFile;
   }
 }

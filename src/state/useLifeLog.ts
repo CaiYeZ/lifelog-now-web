@@ -828,8 +828,11 @@ export function useLifeLog() {
     setSyncing(true);
     setSyncError(null);
     setSyncWarnings([]);
+    let pageLeft = false;
+    const onPageHide = () => { pageLeft = true; };
     const startPendingSaves = sharedPendingSaves(settingsRef.current.syncEveryRecords);
     try {
+      window.addEventListener('pagehide', onPageHide);
       let token = tokenRef.current?.accessToken;
       if (!token) {
         const grant = await fetchDriveAccessToken(clientId);
@@ -843,6 +846,7 @@ export function useLifeLog() {
       failedAutoSyncRef.current = null;
       const remote = new GoogleDriveRemote(token, target.driveFolderName.trim() || 'Lifelog 同步', (url, init) => {
         ensureCurrent();
+        if (pageLeft) throw new Error('页面已离开，请重新同步。');
         expireSession();
         if (!tokenRef.current) throw new Error('Drive 授权已到期，请重新连接。');
         if (!navigator.onLine) throw new Error('现在离线，请联网后再同步。');
@@ -901,6 +905,7 @@ export function useLifeLog() {
       setSyncError(errorText(error));
       throw error;
     } finally {
+      window.removeEventListener('pagehide', onPageHide);
       syncingRef.current = false;
       setSyncing(false);
     }
