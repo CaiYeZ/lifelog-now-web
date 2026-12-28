@@ -10946,3 +10946,60 @@ body {
     outline-offset: 2px;
   }
 }
+
+.today-paper .agenda-year-month { grid-row: 1; }
+.today-paper .agenda-date-copy h2 { grid-row: 2; }
+
+.agenda-pick-day {
+  grid-row: 1 / 3;
+  align-self: stretch;
+  min-width: 76px;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  padding: 0 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--terracotta);
+  cursor: pointer;
+}
+
+.agenda-pick-day:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.agenda-picker {
+  width: min(320px, 92vw);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--card);
+}
+
+.agenda-picker::backdrop { background: rgb(32 40 34 / 30%); }
+
+.agenda-picker form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.agenda-picker label,
+.agenda-picker input {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.agenda-picker input,
+.agenda-picker button { min-height: 44px; }
+
+@media (max-width: 660px) {
+  .today-paper .agenda-day-nav {
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+}

@@ -2,10 +2,12 @@ import {
   Fragment,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent
 } from 'react';
 import {
+  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -198,6 +200,7 @@ export function DayPanel({
     () => api.legacyDocuments.find((document) => document.dayKey === dayKey),
     [api.legacyDocuments, dayKey]
   );
+  const dayPicker = useRef<HTMLDialogElement>(null);
   const canGoNext = dayKey < todayKey;
   const visibleDayEntries = dayEntries.slice(0, timelineLimit);
   // Keep the form mounted if a peer deletes the row or pushes it beyond this page.
@@ -410,6 +413,21 @@ export function DayPanel({
               <div className="agenda-date-copy">
                 <span className="agenda-year-month">{Number(agendaYear)}年{Number(agendaMonth)}月</span>
                 <h2>{agendaWeekday}</h2>
+                <button
+                  type="button"
+                  className="agenda-pick-day"
+                  aria-label={`选择归属日，当前 ${dayKey}`}
+                  aria-haspopup="dialog"
+                  title="选择归属日"
+                  onClick={() => {
+                    const dialog = dayPicker.current;
+                    if (!dialog) return;
+                    dialog.querySelector('form')?.reset();
+                    dialog.showModal();
+                  }}
+                >
+                  <CalendarDays size={15} aria-hidden="true" />
+                </button>
               </div>
               <div className="agenda-date-meta">
                 <span className="agenda-date-count">
@@ -470,6 +488,20 @@ export function DayPanel({
               </button>
             </div>
           </header>
+          <dialog ref={dayPicker} className="agenda-picker" aria-labelledby="agenda-picker-label">
+            <form onSubmit={event => {
+              event.preventDefault();
+              const input = event.currentTarget.querySelector('input');
+              if (!input?.validity.valid || !input.value || input.value > todayKey) return;
+              dayPicker.current?.close();
+              onDayChange(input.value === todayKey ? null : input.value);
+            }}>
+              <label id="agenda-picker-label" htmlFor="agenda-day">选择归属日</label>
+              <input id="agenda-day" type="date" required defaultValue={dayKey} max={todayKey} />
+              <button type="button" className="soft-button" onClick={() => dayPicker.current?.close()}>取消</button>
+              <button type="submit" className="primary-button">前往</button>
+            </form>
+          </dialog>
         </>
       ) : (
         <header className="day-nav">

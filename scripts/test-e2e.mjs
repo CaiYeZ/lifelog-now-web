@@ -2991,6 +2991,37 @@ try {
     pass('单栏键盘展开补记预览，旋转后双栏实时显示，短稿不拉伸、长稿完整保留');
   }
 
+  {
+    const day = await browser.newPage({ viewport: { width: 320, height: 568 }, hasTouch: true, timezoneId: 'Asia/Shanghai' });
+    watch(day, '日期跳转');
+    await day.clock.setFixedTime(new Date('2026-12-24T03:30:00+08:00'));
+    await day.goto(BASE + '#/today');
+    const pick = day.getByRole('button', { name: /选择归属日/ });
+    const date = day.getByLabel('选择归属日', { exact: true }).and(day.locator('input'));
+    const go = day.getByRole('button', { name: '前往', exact: true });
+    const check = key => day.locator('.day-panel[aria-label="' + key + ' 的记录"]').waitFor();
+    await check('2026-12-23');
+    assert.ok((await pick.boundingBox()).height >= 44);
+    await pick.tap();
+    assert.equal(await date.getAttribute('max'), '2026-12-23');
+    await date.fill('2026-12-24');
+    await go.click();
+    assert.equal(await date.isVisible(), true);
+    await date.fill('2024-02-29');
+    await go.press('Enter');
+    await check('2024-02-29');
+    await pick.press('Enter');
+    assert.equal(await date.inputValue(), '2024-02-29');
+    await date.press('Escape');
+    assert.ok(await pick.evaluate(el => el === document.activeElement));
+    await day.getByLabel('后一天', { exact: true }).tap();
+    await check('2024-03-01');
+    await day.getByLabel('回到今天', { exact: true }).tap();
+    await check('2026-12-23');
+    await day.close();
+    pass('凌晨按归属日限制日期，触控和键盘可跳至闰日、取消并返回今天');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
