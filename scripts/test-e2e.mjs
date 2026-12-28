@@ -2862,6 +2862,54 @@ try {
     pass('站点配额与持久存储状态可见，仅点击才申请，拒绝、异常或缺失时仍可导出 JSON');
   }
 
+  {
+    const layout = await browser.newPage();
+    watch(layout, '三端落笔布局');
+    await layout.goto(BASE);
+    const input = layout.locator('#items-input');
+    await input.fill('沿河散步，捡了几片银杏叶');
+    for (const [width, height, rail, split] of [
+      [390, 844, 0, false], [660, 900, 0, false], [661, 960, 88, false],
+      [768, 1024, 88, false], [900, 1100, 88, false], [901, 1150, 88, false],
+      [959, 720, 88, false], [960, 720, 88, true], [1024, 768, 88, true],
+      [1024, 1366, 88, false], [1080, 800, 88, true], [1081, 780, 88, true],
+      [1179, 820, 88, true], [1180, 820, 238, true], [1440, 960, 238, true],
+      [2560, 1440, 238, true]
+    ]) {
+      await layout.setViewportSize({ width, height });
+      const state = await layout.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const paper = box('.draft-paper');
+        const card = box('.composer-card');
+        const buttons = [...document.querySelectorAll('nav[aria-label="主导航"] button')]
+          .filter(button => button.offsetWidth);
+        return {
+          rail: box('.sidebar').width,
+          bottom: box('.mobile-nav').height > 0,
+          labels: buttons.map(button => button.innerText.split('\n')[0].trim()),
+          touch: buttons.every(button => button.offsetHeight >= 44 && button.offsetWidth >= 44),
+          split: paper.left >= card.right && Math.abs(card.top - paper.top) < 2,
+          stacked: paper.top >= card.bottom,
+          fits: card.left >= box('.sidebar').width && paper.right <= innerWidth &&
+            box('.capture-view').width <= 1500 && document.documentElement.scrollWidth <= innerWidth
+        };
+      });
+      assert.deepEqual(state, {
+        rail, bottom: !rail, labels: ['落笔', '今日', '重读', '设置'], touch: true,
+        split, stacked: !split, fits: true
+      }, `落笔布局 ${width}×${height}: ${JSON.stringify(state)}`);
+      assert.equal(await input.evaluate(el => document.activeElement === el), true);
+    }
+    await layout.setViewportSize({ width: 768, height: 1024 });
+    const nav = layout.getByRole('navigation', { name: '主导航' });
+    await nav.getByRole('button', { name: /今日/ }).press('Enter');
+    await layout.getByRole('heading', { name: '一天，就是一页。' }).waitFor();
+    await nav.getByRole('button', { name: /落笔/ }).click();
+    assert.equal(await input.inputValue(), '沿河散步，捡了几片银杏叶');
+    await layout.close();
+    pass('三端导航和落笔在断点与旋转后不遮挡，输入焦点、键盘导航和草稿保留');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });
