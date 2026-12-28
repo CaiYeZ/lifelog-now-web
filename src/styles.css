@@ -6259,6 +6259,8 @@ html[data-input-modality="keyboard"] .sidebar :where(a, button, input, textarea,
 }
 
 .sync-device-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -6269,6 +6271,22 @@ html[data-input-modality="keyboard"] .sidebar :where(a, button, input, textarea,
   background: rgba(255, 253, 247, 0.72);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.sync-device-chip small,
+.sync-device-chip .remove-sync-device {
+  flex-shrink: 0;
+}
+
+.remove-sync-device {
+  min-width: 44px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--terracotta);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .sync-device-chip.is-current {
@@ -11003,25 +11021,3 @@ body {
     padding-bottom: 10px;
   }
 }
-
-.sync-device-group,
-.device-group-form > div {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.sync-device-group {
-  flex-wrap: wrap;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  font-size: 12px;
-}
-
-.sync-device-group strong { width: 100%; overflow-wrap: anywhere; }
-.sync-device-chip { max-width: 100%; overflow-wrap: anywhere; }
-.sync-device-chip small,
-.sync-device-tag,
-.device-group-form button { flex-shrink: 0; }

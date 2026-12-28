@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { withDriveSyncLock, type SyncLease } from './driveSyncLock';
 import { LifeLogRepository } from '../data/repository';
-import { deviceGroupName, parseBackupFile } from '../domain/backup';
+import { parseBackupFile } from '../domain/backup';
 import { backgroundStopId, createEntry, draftIsEmpty } from '../domain/entries';
 import {
   type LegacyImportBase,
@@ -96,7 +96,6 @@ function parseStoredSyncDevices(value: unknown): SyncDeviceInfo[] | null {
     if (typeof raw.deviceId !== 'string' || raw.deviceId.length === 0) return [];
     return [{
       deviceId: raw.deviceId.slice(0, 200),
-      deviceGroup: deviceGroupName(raw.deviceGroup),
       deviceName: typeof raw.deviceName === 'string' && raw.deviceName.trim()
         ? raw.deviceName.trim().slice(0, 80)
         : null,
@@ -116,7 +115,6 @@ function readSettings(): LocalSettings {
     if (!raw) return defaults;
     const saved = JSON.parse(raw) as Partial<LocalSettings>;
     return {
-      deviceGroup: deviceGroupName(saved.deviceGroup),
       deviceName: typeof saved.deviceName === 'string' ? saved.deviceName : defaults.deviceName,
       driveFolderName: typeof saved.driveFolderName === 'string' ? saved.driveFolderName : defaults.driveFolderName,
       driveRevision: typeof saved.driveRevision === 'string' ? saved.driveRevision : undefined,
@@ -858,7 +856,6 @@ export function useLifeLog() {
       try {
         result = await synchronizeSnapshots(entriesRef.current, deviceIdRef.current, remote, {
           deviceName: target.deviceName,
-          deviceGroup: target.deviceGroup,
           localLegacyDocuments: legacyDocumentsRef.current,
           onMerged: (merged, mergedLegacyDocuments) => withWriteLock(async () => {
             ensureCurrent();

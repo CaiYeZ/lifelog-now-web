@@ -87,7 +87,6 @@ export interface SyncSnapshot {
   schema: 1;
   deviceId: string;
   deviceName?: string | null;
-  deviceGroup?: string;
   generatedAt: number;
   entries: Entry[];
   legacyDocuments: LegacyDocument[];
@@ -96,7 +95,6 @@ export interface SyncSnapshot {
 export interface SyncDeviceInfo {
   deviceId: string;
   deviceName: string | null;
-  deviceGroup?: string;
   generatedAt: number;
   isCurrent: boolean;
 }
@@ -105,7 +103,6 @@ export interface LocalSettings {
   driveRevision?: string;
   dayBoundaryHour: number;
   deviceName: string;
-  deviceGroup?: string;
   googleClientId: string;
   driveFolderName: string;
   lastSyncAt: number | null;

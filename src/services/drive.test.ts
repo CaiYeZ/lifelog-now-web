@@ -157,32 +157,6 @@ describe('device-snapshot synchronization', () => {
     expect(remote.files.size).toBe(2);
   });
 
-  it('keeps parallel writers separate when grouping, renaming and clearing after offline edits', async () => {
-    const remote = new MemoryRemote();
-    const group = { deviceName: '我的设备', deviceGroup: ' 书房 ' };
-    const a = make('a', '早晨', 'A');
-    const b = make('b', '下午', 'B');
-    await Promise.all([
-      synchronizeSnapshots([a], 'A', remote, group),
-      synchronizeSnapshots([b], 'B', remote, group)
-    ]);
-    expect([...remote.files.keys()].sort()).toEqual([snapshotName('A'), snapshotName('B')]);
-    const peer = remote.files.get(snapshotName('B'))!.content;
-    const merged = await synchronizeSnapshots([a, make('offline', '离线', 'A')], 'A', remote, group);
-    expect(merged.devices.map(d => [d.deviceId, d.deviceGroup, d.isCurrent])).toEqual([
-      ['A', '书房', true], ['B', '书房', false]
-    ]);
-    await synchronizeSnapshots(merged.entries, 'A', remote, { ...group, deviceGroup: '客厅' });
-    expect(remote.files.get(snapshotName('B'))!.content).toBe(peer);
-    const pulled = await synchronizeSnapshots([b], 'B', remote, { deviceName: group.deviceName });
-    expect(pulled.entries.map(e => e.id).sort()).toEqual(['a', 'b', 'offline']);
-    expect(pulled.devices.map(d => d.deviceGroup)).toEqual([undefined, '客厅']);
-    expect(JSON.parse(remote.files.get(snapshotName('B'))!.content)).not.toHaveProperty('deviceGroup');
-    const back = await synchronizeSnapshots(merged.entries, 'A', remote, group);
-    expect(back.devices[1].deviceGroup).toBeUndefined();
-    expect(back.entries).toHaveLength(3);
-  });
-
   it('reports when each device synced and the names of all participating devices', async () => {
     const remote = new MemoryRemote();
     const first = await synchronizeSnapshots([], 'device-A', remote, {

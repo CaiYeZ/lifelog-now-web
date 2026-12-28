@@ -28,7 +28,6 @@ import {
 import { renderDailyMarkdown } from '../domain/markdown';
 import { readPortablePreferences } from '../domain/preferences';
 import { SYNC_EVERY_MAX, SYNC_EVERY_MIN } from '../domain/syncCadence';
-import type { SyncDeviceInfo } from '../domain/types';
 import { currentDayKey, formatDateTime } from '../domain/time';
 import {
   buildMarkdownArchive,
@@ -130,6 +129,21 @@ function StorageStatus({ hasRecords }: { hasRecords: boolean }) {
   );
 }
 
+// Display preference only. The sync engine always sees all snapshots.
+const HIDDEN_DEVICES = 'lifelog.hiddenSyncDevices.v1';
+
+function readHiddenDevices(): Set<string> {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(HIDDEN_DEVICES) ?? '[]');
+    if (Array.isArray(ids) && ids.every(id => typeof id === 'string' && id.length > 0 && id.length <= 200)) {
+      return new Set(ids);
+    }
+  } catch {
+    // Invalid or blocked storage must not conceal devices.
+  }
+  return new Set();
+}
+
 export function SettingsView({
   api,
   showToast,
@@ -142,8 +156,27 @@ export function SettingsView({
   canInstall: boolean;
 }) {
   const { settings } = api;
-  const [groupDraft, setGroupDraft] = useState<string | null>(null);
-  const groupName = groupDraft ?? settings.deviceGroup ?? '';
+  const [hiddenDevices, setHiddenDevices] = useState(readHiddenDevices);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === HIDDEN_DEVICES || event.key === null) setHiddenDevices(readHiddenDevices());
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, []);
+
+  const changeDeviceList = (hideId?: string) => {
+    if (hideId === api.deviceId) return;
+    try {
+      const next = hideId ? readHiddenDevices().add(hideId) : new Set<string>();
+      if (hideId) localStorage.setItem(HIDDEN_DEVICES, JSON.stringify([...next]));
+      else localStorage.removeItem(HIDDEN_DEVICES);
+      setHiddenDevices(next);
+    } catch {
+      showToast('无法保存设备列表偏好，请检查浏览器存储。', 'error');
+    }
+  };
+
   const [deviceName, setDeviceName] = useState(settings.deviceName);
   const [boundary, setBoundary] = useState(settings.dayBoundaryHour);
   const [clientId, setClientId] = useState(settings.googleClientId);
@@ -434,7 +467,7 @@ export function SettingsView({
     }
   };
 
-  const syncDevices: SyncDeviceInfo[] = settings.lastSyncDevices?.length
+  const syncDevices = settings.lastSyncDevices?.length
     ? settings.lastSyncDevices
     : [{
         deviceId: api.deviceId,
@@ -442,13 +475,6 @@ export function SettingsView({
         generatedAt: settings.lastSyncAt ?? 0,
         isCurrent: true
       }];
-
-  const groups = new Map<string, SyncDeviceInfo[]>();
-  for (const device of syncDevices) {
-    const name = (device.isCurrent ? settings.deviceGroup : device.deviceGroup) ?? '';
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name)!.push(device);
-  }
 
   return (
     <div className="single-view settings-view">
@@ -714,53 +740,47 @@ export function SettingsView({
             <div className="sync-meta-item">
               <span className="sync-meta-label"><Cloud size={13} aria-hidden="true" /> 同步设备</span>
               <span className="sync-device-list">
-                {[...groups].map(([name, devices]) => (
-                  <span key={name} className={name ? 'sync-device-group' : 'sync-device-list'}>
-                    {name && <strong>{name} · {devices.length} 个同步实例</strong>}
-                    {devices.map(device => (
-                      <span
-                        key={device.deviceId}
-                        className={`sync-device-chip ${device.isCurrent ? 'is-current' : ''}`}
-                        title={device.deviceId}
-                      >
-                        {(device.isCurrent ? settings.deviceName : device.deviceName)?.trim() || '未命名设备'}
-                        {name && <small>#{device.deviceId.slice(-6)}</small>}
-                        {device.isCurrent && <span className="sync-device-tag">本机</span>}
-                      </span>
-                    ))}
-                  </span>
-                ))}
+                {syncDevices.map((device) => {
+                  const current = device.isCurrent || device.deviceId === api.deviceId;
+                  if (!current && hiddenDevices.has(device.deviceId)) return null;
+                  const displayName = current
+                    ? settings.deviceName.trim() || '未命名设备'
+                    : device.deviceName?.trim() || `设备 ${device.deviceId.slice(0, 6)}`;
+                  return (
+                    <span
+                      className={`sync-device-chip ${current ? 'is-current' : ''}`}
+                      key={device.deviceId}
+                      title={device.deviceId}
+                    >
+                      <span>{displayName}</span>
+                      {current ? <span className="sync-device-tag">本机</span> : (
+                        <>
+                          <small>#{device.deviceId.slice(-6)}</small>
+                          <button
+                            type="button"
+                            className="remove-sync-device"
+                            aria-label={`从列表移除 ${displayName} #${device.deviceId.slice(-6)}`}
+                            aria-describedby="sync-device-help"
+                            onClick={() => changeDeviceList(device.deviceId)}
+                          >移除</button>
+                        </>
+                      )}
+                    </span>
+                  );
+                })}
               </span>
             </div>
           </div>
-          <form className="settings-form-row device-group-form" onSubmit={event => {
-            event.preventDefault();
-            try {
-              api.updateSettings({ deviceGroup: groupName.trim() || undefined });
-              setGroupDraft(null);
-              showToast('分组已保存，下次同步时更新。');
-            } catch {
-              showToast('分组未能保存，请检查浏览器存储。', 'error');
-            }
-          }}>
-            <label htmlFor="device-group">设备分组（可选）</label>
-            <div>
-              <input
-                id="device-group"
-                aria-describedby="device-group-help"
-                value={groupName}
-                maxLength={40}
-                placeholder="例如：书房电脑"
-                onChange={event => setGroupDraft(event.target.value)}
-              />
-              <button className="soft-button small" disabled={groupName.trim() === (settings.deviceGroup ?? '')}>
-                保存分组
-              </button>
-            </div>
-          </form>
-          <p className="settings-hint" id="device-group-help">
-            同一台设备的不同浏览器请手动填写相同组名，各自同步后会归在一起。每个浏览器仍独立同步，留空保存可取消分组。
-          </p>
+          {(syncDevices.length > 1 || hiddenDevices.size > 0) && (
+            <p className="settings-hint" id="sync-device-help">
+              移除只影响当前浏览器的设备列表，不删除 Google Drive 快照或日志，不影响同步与合并。
+              {hiddenDevices.size > 0 && (
+                <button type="button" className="soft-button small" onClick={() => changeDeviceList()}>
+                  恢复已移除的设备
+                </button>
+              )}
+            </p>
+          )}
           {api.syncError && (
             <p className="inline-alert error" role="alert"><AlertCircle size={16} /> {api.syncError}</p>
           )}

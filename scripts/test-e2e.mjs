@@ -3148,7 +3148,7 @@ try {
 
   {
     const tab = await browser.newPage({ viewport: { width: 360, height: 800 } });
-    watch(tab, '手动设备分组');
+    watch(tab, '移除同步设备');
     await tab.route('https://**/*', route => route.abort());
     await tab.addInitScript(() => {
       localStorage.setItem('lifelog.deviceId.v1', 'mine');
@@ -3159,6 +3159,7 @@ try {
       const snapshot = deviceId => ({ app: 'lifelog-now-sync', schema: 1, deviceId, deviceName: '我的设备',
         generatedAt: Date.now(), entries: [], legacyDocuments: [] });
       const files = { mine: snapshot('mine'), peer: { ...snapshot('peer'), deviceGroup: '书房' }, old: snapshot('old') };
+      window.peerSnapshot = files.peer;
       window.writes = [];
       const original = window.fetch.bind(window);
       window.fetch = async (url, init) => {
@@ -3177,29 +3178,45 @@ try {
     });
     await tab.goto(BASE + '#/settings');
     const chips = tab.locator('.sync-device-chip');
-    const grouped = tab.locator('.sync-device-group .sync-device-chip');
-    await chips.nth(2).waitFor();
-    assert.equal(await grouped.count(), 1);
-    const saveGroup = async value => {
-      await tab.fill('#device-group', value);
-      await tab.getByRole('button', { name: '保存分组' }).click();
-    };
-    await saveGroup(' 书房 ');
-    assert.equal(await grouped.count(), 2);
-    assert.equal(await tab.locator('.sync-device-group .is-current').getAttribute('title'), 'mine');
-    assert.equal(await chips.count(), 3);
-    assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const sync = tab.locator('.settings-view button').filter({ hasText: '立即同步' });
-    await sync.click();
-    await tab.waitForFunction(() => window.writes.at(-1)?.deviceGroup === '书房');
+    const peer = tab.locator('.sync-device-chip[title="peer"]');
+    await chips.nth(2).waitFor();
+    assert.equal(await tab.locator('.sync-device-chip.is-current button').count(), 0);
+    assert.equal(await tab.locator('#device-group').count(), 0);
+    await peer.getByRole('button', { name: /移除/ }).click();
+    assert.deepEqual(await chips.evaluateAll(nodes => nodes.map(el => el.title)), ['mine', 'old']);
+    assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await tab.reload();
+    await tab.waitForFunction(() => window.writes.length === 1);
     await sync.waitFor();
-    await saveGroup('');
-    assert.equal(await grouped.count(), 1);
+    assert.equal(await chips.count(), 2);
+    assert.equal(await peer.count(), 0);
+    const original = await tab.evaluate(() => {
+      const first = { rev: 1, updatedBy: 'peer', updatedAt: 1000, observedAt: 1000, offsetMinutes: 0,
+        dayKey: '1970-01-01', mode: 'cutoff', items: ['原稿'], note: '', deletedAt: null };
+      window.peerSnapshot.entries.push({ ...first, id: 'peer-row', createdAt: 1000,
+        updatedAt: 2000, rev: 2, items: ['修改后'], history: [first] });
+      return JSON.stringify(window.peerSnapshot);
+    });
     await sync.click();
-    await tab.waitForFunction(() => window.writes.length >= 3 && !('deviceGroup' in window.writes.at(-1)));
-    assert.ok(await tab.evaluate(() => window.writes.every(file => file.deviceId === 'mine')));
+    await tab.waitForFunction(() => window.writes.length === 2);
+    await sync.waitFor();
+    const uploaded = await tab.evaluate(() => window.writes.at(-1));
+    assert.equal(uploaded.deviceId, 'mine');
+    assert.ok(!('deviceGroup' in uploaded));
+    assert.deepEqual(uploaded.entries[0].items, ['修改后']);
+    assert.deepEqual(uploaded.entries[0].history[0].items, ['原稿']);
+    assert.equal(await tab.evaluate(() => JSON.stringify(window.peerSnapshot)), original);
+    assert.equal(await peer.count(), 0);
+    await tab.getByRole('button', { name: '恢复已移除的设备' }).click();
+    await peer.waitFor();
+    assert.equal(await chips.count(), 3);
+    await tab.evaluate(() => localStorage.setItem('lifelog.hiddenSyncDevices.v1', '{bad'));
+    await tab.reload();
+    await chips.nth(2).waitFor();
+    assert.equal(await tab.locator('.sync-device-chip.is-current').getAttribute('title'), 'mine');
     await tab.close();
-    pass('同名实例仅按明确组名归组，标记本机，保留旧快照独立显示，清空后仍仅写本机快照');
+    pass('已移除设备刷新和同步后仍隐藏，同名设备与本机可见，旧快照和历史仍合并，可恢复显示');
   }
 
   {

@@ -205,12 +205,6 @@ export function parseBackupFile(value: unknown): BackupFile {
   };
 }
 
-// Display metadata only. Never truncate an invalid name into another device's group.
-export function deviceGroupName(value: unknown): string | undefined {
-  const name = typeof value === 'string' ? value.trim() : '';
-  return name && name.length <= 40 ? name : undefined;
-}
-
 export function parseSyncSnapshot(value: unknown): SyncSnapshot {
   if (!isRecord(value) || value.app !== 'lifelog-now-sync' || value.schema !== 1) {
     throw new InvalidBackupError('不是有效的同步快照');
@@ -225,7 +219,6 @@ export function parseSyncSnapshot(value: unknown): SyncSnapshot {
     schema: 1,
     deviceId,
     deviceName: deviceName || null,
-    deviceGroup: deviceGroupName(value.deviceGroup),
     generatedAt:
       typeof value.generatedAt === 'number'
         ? timestamp(value, 'generatedAt', false)
@@ -256,15 +249,13 @@ export function makeSyncSnapshot(
   deviceId: string,
   now = Date.now(),
   legacyDocuments: LegacyDocument[] = [],
-  deviceName: string | null = null,
-  deviceGroup?: string
+  deviceName: string | null = null
 ): SyncSnapshot {
   return {
     app: 'lifelog-now-sync',
     schema: 1,
     deviceId,
     deviceName: deviceName?.trim().slice(0, 80) || null,
-    deviceGroup: deviceGroupName(deviceGroup),
     generatedAt: now,
     entries: structuredClone(entries),
     legacyDocuments: structuredClone(legacyDocuments)
