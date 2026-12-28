@@ -1,3 +1,4 @@
+import { textMatches } from './textMatches';
 import type { LegacyDocument, LegacyRevision } from './types';
 import { parseDateKey } from './time';
 
@@ -266,13 +267,17 @@ export function legacyPlainText(content: string): string {
 }
 
 export function legacySearchSnippet(content: string, query: string, radius = 42): string {
-  const plain = legacyPlainText(content);
-  const needle = query.trim().toLowerCase();
-  const at = needle ? plain.toLowerCase().indexOf(needle) : -1;
-  if (at < 0) return plain.length > radius * 2 ? `${plain.slice(0, radius * 2)}…` : plain;
-  const start = Math.max(0, at - radius);
-  const end = Math.min(plain.length, at + needle.length + radius);
-  return `${start > 0 ? '…' : ''}${plain.slice(start, end)}${end < plain.length ? '…' : ''}`;
+  let plain = legacyPlainText(content);
+  let hit = textMatches(plain, query).next().value;
+  if (!hit) {
+    // A link target or formatting marker may only exist in the source.
+    hit = textMatches(content, query).next().value;
+    if (hit) plain = content;
+  }
+  if (!hit) return plain.length > radius * 2 ? plain.slice(0, radius * 2) + '…' : plain;
+  const start = Math.max(0, hit.start - radius);
+  const end = Math.min(plain.length, hit.end + radius);
+  return (start ? '…' : '') + plain.slice(start, end) + (end < plain.length ? '…' : '');
 }
 
 export function legacyDayExcerpt(document: LegacyDocument): string {

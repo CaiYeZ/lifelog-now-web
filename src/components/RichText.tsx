@@ -1,25 +1,27 @@
+import { textMatches } from '../domain/textMatches';
 import { Fragment, type ReactNode } from 'react';
 import { tokenizeInline } from '../domain/inline';
 import { applyTyporaSmartDashes } from '../domain/typography';
 import { LegacyAttachmentLink } from './LegacyAttachmentLink';
 
 function highlighted(text: string, query: string, keyPrefix: string): ReactNode {
-  const needle = query.trim();
-  if (!needle) return text;
-  const lower = text.toLowerCase();
-  const target = needle.toLowerCase();
   const parts: ReactNode[] = [];
   let from = 0;
-  let at = lower.indexOf(target, from);
-  let index = 0;
-  while (at >= 0) {
-    if (at > from) parts.push(text.slice(from, at));
-    parts.push(<mark key={`${keyPrefix}-mark-${index}`}>{text.slice(at, at + needle.length)}</mark>);
-    from = at + needle.length;
-    at = lower.indexOf(target, from);
-    index += 1;
+  let range: { start: number; end: number } | undefined;
+  const emit = ({ start, end }: { start: number; end: number }) => {
+    if (start > from) parts.push(text.slice(from, start));
+    parts.push(<mark key={`${keyPrefix}-mark-${start}`}>{text.slice(start, end)}</mark>);
+    from = end;
+  };
+  for (const match of textMatches(text, query)) {
+    if (range && match.start < range.end) range.end = match.end;
+    else {
+      if (range) emit(range);
+      range = match;
+    }
   }
-  if (!parts.length) return text;
+  if (!range) return text;
+  emit(range);
   if (from < text.length) parts.push(text.slice(from));
   return parts;
 }
@@ -44,6 +46,18 @@ export function RichText({
   const tokens = tokenizeInline(text);
   const displayQuery = smartDashes ? applyTyporaSmartDashes(query) : query;
   const pretty = (value: string) => (smartDashes ? applyTyporaSmartDashes(value) : value);
+  // A match may include hidden Markdown delimiters or a link destination.
+  // Show the source as inert text when no visible token can show the hit.
+  const needle = displayQuery.trim().toLowerCase();
+  if (!links && needle && !tokens.some(token => {
+    const literal = token.type === 'code' || (token.type === 'link' && token.bare);
+    return literal
+      ? token.text.toLowerCase().includes(query.trim().toLowerCase())
+      : pretty(token.text).toLowerCase().includes(needle);
+  })) {
+    const source = pretty(text);
+    if (source.toLowerCase().includes(needle)) return <>{highlighted(source, displayQuery, 'source')}</>;
+  }
   return (
     <>
       {tokens.map((token, index) => {

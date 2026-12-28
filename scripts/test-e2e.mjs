@@ -3202,6 +3202,34 @@ try {
     pass('同名实例仅按明确组名归组，标记本机，保留旧快照独立显示，清空后仍仅写本机快照');
   }
 
+  {
+    const tab = await browser.newPage();
+    watch(tab, '重读高亮');
+    await tab.goto(BASE);
+    await tab.fill('#items-input', '中文中文 aAaAa [a+b]? <em>文本</em> İCoffee 北京');
+    await tab.press('#items-input', 'Control+Enter');
+    await tab.waitForFunction(() => document.querySelector('#items-input').value === '');
+    await tab.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: /重读/ }).click();
+    const search = tab.getByPlaceholder('搜一个词，回到那一天…');
+    const text = tab.locator('.search-result-text');
+    for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) {
+      await tab.setViewportSize({ width, height });
+      for (const [term, expected] of [
+        ['中文', ['中文', '中文']], ['aaa', ['aAaAa']], ['[a+b]?', ['[a+b]?']],
+        ['<em>', ['<em>']], ['coffee', ['Coffee']], ['北京', ['北京']]
+      ]) {
+        await search.fill(term);
+        await text.waitFor();
+        assert.deepEqual(await text.locator('mark').allTextContents(), expected);
+        assert.equal(await text.locator('em, a, script').count(), 0);
+        assert.match(tab.url(), /#\/review$/);
+        assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+    }
+    await tab.close();
+    pass('重读三端按原文高亮中文、大小写、重叠和特殊字符，HTML 保持纯文本');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

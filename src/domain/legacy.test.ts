@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   countLegacyTimeBlocks,
   legacyContentHash,
+  legacySearchSnippet,
   mergeLegacyDocuments,
   parseLegacyBlocks,
   planLegacyImport
@@ -10,6 +11,11 @@ import {
 const SAMPLE = '@某地\n\n**08:00 截止**\n\n- 买@[商品](https://example.com)\n\n> 原文保留\n';
 
 describe('read-only legacy manuscripts', () => {
+  it('keeps the original hit in snippets after case expansion and inside hidden link targets', () => {
+    expect(legacySearchSnippet('İ'.repeat(100) + '北京散步', '北京', 1)).toBe('…İ北京散…');
+    expect(legacySearchSnippet(SAMPLE, 'EXAMPLE.COM')).toContain('example.com');
+  });
+
   it('unites different histories even when both devices have the same current text', () => {
     const file = { dayKey: '2026-12-24', sourcePath: '2026-12-24.md', content: SAMPLE };
     function branch(content: string) {
