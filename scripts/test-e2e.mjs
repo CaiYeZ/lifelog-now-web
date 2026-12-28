@@ -3146,6 +3146,62 @@ try {
     pass('今日按日期记忆展开项和折叠时段，定位与编辑不覆盖偏好，删除清理和异常存储安全降级');
   }
 
+  {
+    const tab = await browser.newPage({ viewport: { width: 360, height: 800 } });
+    watch(tab, '手动设备分组');
+    await tab.route('https://**/*', route => route.abort());
+    await tab.addInitScript(() => {
+      localStorage.setItem('lifelog.deviceId.v1', 'mine');
+      localStorage.setItem('lifelog.settings.v1', JSON.stringify({ googleClientId: 'mock', deviceName: '我的设备' }));
+      sessionStorage.setItem('lifelog.driveToken.v1', JSON.stringify({
+        clientId: 'mock', accessToken: 'mock', expiresAt: Date.now() + 3600000
+      }));
+      const snapshot = deviceId => ({ app: 'lifelog-now-sync', schema: 1, deviceId, deviceName: '我的设备',
+        generatedAt: Date.now(), entries: [], legacyDocuments: [] });
+      const files = { mine: snapshot('mine'), peer: { ...snapshot('peer'), deviceGroup: '书房' }, old: snapshot('old') };
+      window.writes = [];
+      const original = window.fetch.bind(window);
+      window.fetch = async (url, init) => {
+        const path = String(url);
+        if (!path.startsWith('https://www.googleapis.com/')) return original(url, init);
+        if (path.includes('mimeType')) return Response.json({ files: [{ id: 'folder' }] });
+        if (path.includes('/upload/')) {
+          if (!path.includes('/mine?')) throw new Error('不能修改其他实例');
+          files.mine = JSON.parse(init.body);
+          window.writes.push(files.mine);
+          return Response.json({ id: 'mine' });
+        }
+        if (path.includes('alt=media')) return Response.json(files[path.split('?')[0].split('/').at(-1)]);
+        return Response.json({ files: Object.keys(files).map(id => ({ id, name: 'lifelog-device-' + id + '.json' })) });
+      };
+    });
+    await tab.goto(BASE + '#/settings');
+    const chips = tab.locator('.sync-device-chip');
+    const grouped = tab.locator('.sync-device-group .sync-device-chip');
+    await chips.nth(2).waitFor();
+    assert.equal(await grouped.count(), 1);
+    const saveGroup = async value => {
+      await tab.fill('#device-group', value);
+      await tab.getByRole('button', { name: '保存分组' }).click();
+    };
+    await saveGroup(' 书房 ');
+    assert.equal(await grouped.count(), 2);
+    assert.equal(await tab.locator('.sync-device-group .is-current').getAttribute('title'), 'mine');
+    assert.equal(await chips.count(), 3);
+    assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const sync = tab.locator('.settings-view button').filter({ hasText: '立即同步' });
+    await sync.click();
+    await tab.waitForFunction(() => window.writes.at(-1)?.deviceGroup === '书房');
+    await sync.waitFor();
+    await saveGroup('');
+    assert.equal(await grouped.count(), 1);
+    await sync.click();
+    await tab.waitForFunction(() => window.writes.length >= 3 && !('deviceGroup' in window.writes.at(-1)));
+    assert.ok(await tab.evaluate(() => window.writes.every(file => file.deviceId === 'mine')));
+    await tab.close();
+    pass('同名实例仅按明确组名归组，标记本机，保留旧快照独立显示，清空后仍仅写本机快照');
+  }
+
   const rollover = await browser.newPage({ timezoneId: 'Asia/Shanghai' });
   watch(rollover, 'rollover');
   await rollover.clock.install({ time: new Date('2026-12-24T05:59:40+08:00') });

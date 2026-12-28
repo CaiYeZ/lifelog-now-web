@@ -11003,3 +11003,25 @@ body {
     padding-bottom: 10px;
   }
 }
+
+.sync-device-group,
+.device-group-form > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sync-device-group {
+  flex-wrap: wrap;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.sync-device-group strong { width: 100%; overflow-wrap: anywhere; }
+.sync-device-chip { max-width: 100%; overflow-wrap: anywhere; }
+.sync-device-chip small,
+.sync-device-tag,
+.device-group-form button { flex-shrink: 0; }

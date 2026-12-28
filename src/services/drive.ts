@@ -47,6 +47,7 @@ export async function synchronizeSnapshots(
   options: {
     now?: number;
     deviceName?: string;
+    deviceGroup?: string;
     localLegacyDocuments?: LegacyDocument[];
     /** Return the latest local data (it may have grown while downloading). */
     onMerged?: (
@@ -96,6 +97,7 @@ export async function synchronizeSnapshots(
     devices.set(parsed.deviceId, {
       deviceId: parsed.deviceId,
       deviceName: parsed.deviceName ?? null,
+      deviceGroup: parsed.deviceGroup,
       generatedAt: parsed.generatedAt,
       isCurrent: parsed.deviceId === deviceId
     });
@@ -124,11 +126,13 @@ export async function synchronizeSnapshots(
     deviceId,
     syncTime,
     mergedLegacyDocuments,
-    options.deviceName ?? null
+    options.deviceName ?? null,
+    options.deviceGroup
   );
   devices.set(deviceId, {
     deviceId,
     deviceName: snapshot.deviceName ?? null,
+    deviceGroup: snapshot.deviceGroup,
     generatedAt: syncTime,
     isCurrent: true
   });
