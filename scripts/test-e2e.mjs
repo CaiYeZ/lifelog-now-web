@@ -1334,6 +1334,21 @@ try {
   await recentLocationChip.waitFor();
   await recentLocationChip.click();
   assert.equal(await desktopPage.locator('#location-input').inputValue(), '株洲');
+  const locationInput = desktopPage.locator('#location-input');
+  await locationInput.fill('');
+  await desktopPage.locator('#items-input').focus();
+  await locationInput.focus();
+  await recentLocationChip.waitFor();
+  await locationInput.press('Tab');
+  // Allow the former 120 ms blur timer to fire before the user chooses a place.
+  await desktopPage.waitForTimeout(300);
+  const focusedPlace = desktopPage.locator('#recent-location-suggestions button:focus');
+  assert.equal(await focusedPlace.count(), 1);
+  const place = (await focusedPlace.innerText()).trim();
+  await desktopPage.keyboard.press('Enter');
+  assert.equal(await locationInput.inputValue(), place);
+  assert.ok(await locationInput.evaluate(el => document.activeElement === el));
+  await locationInput.fill('株洲');
   pass('地点输入框可一键选择最近使用过的地点，减少重复输入和同地异写');
   await desktopPage.locator('#items-input').fill('开头结尾');
   await desktopPage.locator('#items-input').evaluate((input) => input.setSelectionRange(2, 2));

@@ -211,6 +211,7 @@ function ComposerForm({
     note
   ]);
   const itemsInputRef = useRef<HTMLTextAreaElement>(null);
+  const locationInputRef = useRef<HTMLInputElement>(null);
   const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const [linkHelper, setLinkHelper] = useState<LinkHelperState | null>(null);
   const [customPlatforms, setCustomPlatforms] = useState<string[]>(() => readCustomPlatforms());
@@ -1654,12 +1655,18 @@ function ComposerForm({
             </div>
           )}
 
-          <div className="location-field-wrap">
+          <div
+            className="location-field-wrap"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setLocationOpen(false);
+            }}
+          >
             <div className="location-row">
               <MapPin size={16} aria-hidden="true" />
               <label htmlFor="location-input">地点</label>
               <input
                 id="location-input"
+                ref={locationInputRef}
                 type="text"
                 value={location}
                 onChange={(event) => handleAutoPairChange('location', event)}
@@ -1667,7 +1674,6 @@ function ComposerForm({
                 onCompositionStart={() => { composingRef.current = true; }}
                 onCompositionEnd={(event) => finishCompositionPair('location', event.currentTarget, event.data)}
                 onFocus={() => setLocationOpen(true)}
-                onBlur={() => window.setTimeout(() => setLocationOpen(false), 120)}
                 placeholder="可选，例如：株洲"
                 maxLength={80}
                 autoComplete="off"
@@ -1680,6 +1686,7 @@ function ComposerForm({
                   className="location-clear"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
+                    locationInputRef.current?.focus({ preventScroll: true });
                     setLocation('');
                     setLocationOpen(false);
                   }}
@@ -1704,6 +1711,7 @@ function ComposerForm({
                     type="button"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
+                      locationInputRef.current?.focus({ preventScroll: true });
                       setLocation(name);
                       setLocationOpen(false);
                     }}
