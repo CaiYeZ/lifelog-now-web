@@ -84,7 +84,11 @@ export function useComposerSlot() {
     };
   }, [key]);
 
-  return { key, current, resume: other ? () => { setKey(''); setSkip(current.current); } : undefined };
+  const keepOther = (raw: string) => {
+    localStorage.setItem(prefix + newId(), raw);
+    setOther(true);
+  };
+  return { key, current, keepOther, resume: other ? () => { setKey(''); setSkip(current.current); } : undefined };
 }
 
 // Without locks, an opener and a duplicate can share the same initial snapshot.

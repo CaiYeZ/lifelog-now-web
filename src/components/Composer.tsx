@@ -82,7 +82,7 @@ import {
 import { storeComposerVersion, useComposerSlot } from '../hooks/useComposerSlot';
 import { useClock } from '../hooks/useClock';
 import type { DraftPreviewData } from './DraftPreview';
-import type { LifeLogApi } from '../state/useLifeLog';
+import { EntryInsertError, type LifeLogApi } from '../state/useLifeLog';
 import type { ToastTone } from './Toast';
 
 const LAST_LOCATION_KEY = 'lifelog.lastLocation.v1';
@@ -160,13 +160,13 @@ interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const { key, current, resume } = useComposerSlot();
-  return key ? <ComposerForm key={key} {...props} slot={current} resume={resume} /> : null;
+  const { key, current, resume, keepOther } = useComposerSlot();
+  return key ? <ComposerForm key={key} {...props} slot={current} resume={resume} keepOther={keepOther} /> : null;
 }
 
 function ComposerForm({
-  api, onSaved, showToast, onDraftPreviewChange, slot, resume
-}: ComposerProps & { slot: { current: string }; resume?: () => void }) {
+  api, onSaved, showToast, onDraftPreviewChange, slot, resume, keepOther
+}: ComposerProps & { slot: { current: string }; resume?: () => void; keepOther: (raw: string) => void }) {
   const now = useClock();
   const [restoredDraft] = useState(() => readComposerDraft(slot.current));
   const [mode, setMode] = useState<LogMode>(restoredDraft?.mode ?? 'cutoff');
@@ -907,6 +907,8 @@ function ComposerForm({
     setSaving(true);
     setFormError(null);
     const submittedVersion = draftVersion.current;
+    const submittedDraft = navigator.locks && !draftWriteFailed ? lastStoredDraft.current : null;
+    const submittedKey = slot.current;
     try {
       const entry = await api.addEntry(draft, { draftVersion: version, observedAt });
       // A preference write failure must not turn a committed entry into a retry.
@@ -956,7 +958,20 @@ function ComposerForm({
         }
       });
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof EntryInsertError && submittedDraft && draftVersion.current !== submittedVersion) {
+        try {
+          if (localStorage.getItem(submittedKey) !== submittedDraft) {
+            keepOther(submittedDraft);
+            setFormError(message + '。未保存的上一笔已保留，可点「继续其他草稿」找回。');
+            return;
+          }
+        } catch {
+          setFormError(message + '。上一笔未能另存草稿，请复制保留：' + submittedDraft);
+          return;
+        }
+      }
+      setFormError(message);
     } finally {
       setSaving(false);
     }

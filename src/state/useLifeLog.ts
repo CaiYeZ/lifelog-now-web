@@ -212,6 +212,8 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export class EntryInsertError extends Error {}
+
 export function useLifeLog() {
   const deviceIdRef = useRef<string>('');
   if (!deviceIdRef.current) deviceIdRef.current = getDeviceId();
@@ -296,8 +298,14 @@ export function useLifeLog() {
   }, [applyEntries, applyLegacyDocuments]);
 
   const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
-    const publish = await prepareRow(repo);
-    await repo.insertEntry(entry);
+    // Only failures before commit can safely offer another draft for retry.
+    let publish;
+    try {
+      publish = await prepareRow(repo);
+      await repo.insertEntry(entry);
+    } catch (error) {
+      throw new EntryInsertError(errorText(error));
+    }
     return publish(entry);
   }, [prepareRow]);
 

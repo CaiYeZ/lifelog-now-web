@@ -3505,6 +3505,53 @@ try {
     pass('跨页写锁排队时修改表单只读，不能误取消，保存后重开内容正确且无残余草稿');
   }
 
+  {
+    const ctx = await browser.newContext();
+    const writer = await ctx.newPage();
+    const blocker = await ctx.newPage();
+    watch(writer, '落笔排队失败');
+    watch(blocker, '另一页持锁');
+    await blocker.goto(BASE);
+    await blocker.locator('#items-input').waitFor();
+    await writer.goto(BASE);
+    await writer.fill('#items-input', '原文');
+    await blocker.evaluate(() => new Promise(ready => {
+      void navigator.locks.request('lifelog-write', () => new Promise(release => {
+        window.releaseEditLock = release;
+        ready(true);
+      }));
+    }));
+    await writer.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (...args) {
+        if (this.name === 'entries') {
+          IDBObjectStore.prototype.add = add;
+          throw new DOMException('模拟写入失败', 'QuotaExceededError');
+        }
+        return add.apply(this, args);
+      };
+    });
+    await writer.press('#items-input', 'Control+Enter');
+    await writer.waitForFunction(async () =>
+      (await navigator.locks.query()).pending.some(lock => lock.name === 'lifelog-write'));
+    await writer.fill('#items-input', '排队时写的下一笔');
+    await blocker.evaluate(() => window.releaseEditLock());
+    await writer.locator('#composer-form-error').waitFor();
+    const drafts = () => writer.evaluate(() => Object.keys(localStorage)
+      .filter(key => key.startsWith('lifelog.composerDraft.v1'))
+      .map(key => JSON.parse(localStorage.getItem(key)).itemsText).sort());
+    assert.deepEqual(await drafts(), ['原文', '排队时写的下一笔']);
+    await writer.getByRole('button', { name: '继续其他草稿' }).click();
+    await writer.waitForFunction(() => document.querySelector('#items-input')?.value === '原文');
+    await writer.press('#items-input', 'Control+Enter');
+    await writer.waitForFunction(() => document.querySelector('#items-input')?.value === '');
+    assert.deepEqual(await drafts(), ['排队时写的下一笔']);
+    await writer.reload();
+    await writer.waitForFunction(() => document.querySelector('#items-input')?.value === '排队时写的下一笔');
+    await ctx.close();
+    pass('落笔排队写入失败后可恢复原稿，重试成功保留期间续写的下一笔');
+  }
+
   const editContext = await browser.newContext();
   const editor = await editContext.newPage();
   const peerEditor = await editContext.newPage();
