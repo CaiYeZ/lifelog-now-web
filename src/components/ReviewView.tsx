@@ -205,13 +205,17 @@ export function ReviewView({
     () => [...new Set(allDays.map((day) => day.slice(0, 4)))].sort().reverse(),
     [allDays]
   );
+  const manuscriptLocations = useMemo(
+    () => api.legacyDocuments.map((document) => legacyLocations(document.content)),
+    [api.legacyDocuments]
+  );
   const locationOptions = useMemo(() => {
     const names = [
       ...locationUsage(active).map((item) => item.name),
-      ...api.legacyDocuments.flatMap((document) => legacyLocations(document.content))
+      ...manuscriptLocations.flat()
     ];
     return [...new Set(names)];
-  }, [active, api.legacyDocuments]);
+  }, [active, manuscriptLocations]);
 
   const visibleEntries = useMemo(
     () => active.filter((entry) => {
@@ -224,13 +228,13 @@ export function ReviewView({
     [active, locationFilter, modeFilter, yearFilter]
   );
   const visibleLegacy = useMemo(
-    () => api.legacyDocuments.filter((document) => {
+    () => api.legacyDocuments.filter((document, index) => {
       if (yearFilter !== 'all' && !document.dayKey.startsWith(`${yearFilter}-`)) return false;
       if (modeFilter !== 'all' && modeFilter !== 'legacy') return false;
-      if (locationFilter !== 'all' && !legacyLocations(document.content).includes(locationFilter)) return false;
+      if (locationFilter !== 'all' && !manuscriptLocations[index].includes(locationFilter)) return false;
       return true;
     }),
-    [api.legacyDocuments, locationFilter, modeFilter, yearFilter]
+    [api.legacyDocuments, manuscriptLocations, locationFilter, modeFilter, yearFilter]
   );
   const filtersActive = yearFilter !== 'all' || modeFilter !== 'all' || locationFilter !== 'all';
   const clearFilters = () => {
