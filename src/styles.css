@@ -7670,6 +7670,29 @@ body {
   white-space: nowrap;
 }
 
+.agenda-route-toggle {
+  display: none;
+}
+
+@media (max-width: 660px) {
+  .agenda-route-toggle {
+    display: block;
+    justify-self: start;
+    min-height: 44px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    color: #6f493b;
+    font-size: 13px;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+
+  .agenda-route-toggle[aria-expanded="false"] + .agenda-date-route {
+    display: none;
+  }
+}
+
 .agenda-date-route > svg:first-child {
   position: absolute;
   left: 0;

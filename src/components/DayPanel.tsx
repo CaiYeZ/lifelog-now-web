@@ -174,6 +174,7 @@ export function DayPanel({
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [timelineLimit, setTimelineLimit] = useState(TIMELINE_PAGE_SIZE);
+  const [routeExpanded, setRouteExpanded] = useState(false);
   const [agendaOpenId, setAgendaOpenId] = useState<string | null>(null);
   const [collapsedPeriods, setCollapsedPeriods] = useState(() => new Set<string>());
 
@@ -184,6 +185,7 @@ export function DayPanel({
     setEditError(null);
     setTimelineLimit(TIMELINE_PAGE_SIZE);
     const saved = readAgenda(dayKey);
+    setRouteExpanded(false);
     setAgendaOpenId(saved.open);
     setCollapsedPeriods(new Set(saved.folded.map(period => dayKey + ':' + period)));
   }, [dayKey]);
@@ -460,8 +462,19 @@ export function DayPanel({
                 <span className="agenda-date-count">
                   {relativeDayLabel(dayKey, todayKey)} · {dayEntries.length} 条记录
                 </span>
+                {agendaRoute.length > 4 && (
+                  <button
+                    type="button"
+                    className="agenda-route-toggle"
+                    aria-expanded={routeExpanded}
+                    aria-controls="agenda-route"
+                    onClick={() => setRouteExpanded(open => !open)}
+                  >
+                    {routeExpanded ? '收起' : '展开'}地点 · {agendaRoute.length} 站
+                  </button>
+                )}
                 {agendaRoute.length > 0 && (
-                  <span className="agenda-date-route" aria-label={`当日地点：${agendaRoute.join(' 到 ')}`}>
+                  <span id="agenda-route" className="agenda-date-route" aria-label={`当日地点：${agendaRoute.join(' 到 ')}`}>
                     <MapPin size={12} aria-hidden="true" />
                     {agendaRoute.map((stop, index) => {
                       const last = index === agendaRoute.length - 1;

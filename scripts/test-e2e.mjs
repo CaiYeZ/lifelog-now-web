@@ -3032,6 +3032,39 @@ try {
   }
 
   {
+    const page = await browser.newPage({ hasTouch: true, viewport: { width: 360, height: 800 } });
+    watch(page, '今日长地点轨迹');
+    await page.goto(BASE);
+    for (let i = 0; i < 12; i++) {
+      await page.fill('#items-input', '沿河散步' + i);
+      await page.fill('#location-input', '河滨公园第' + i + '号观景平台');
+      await page.press('#items-input', 'Control+Enter');
+      await page.waitForFunction(() => document.querySelector('#items-input').value === '');
+    }
+    await page.locator('.mobile-nav-item').filter({ hasText: '今日' }).tap();
+    const toggle = page.locator('.agenda-route-toggle');
+    const stops = page.locator('.agenda-route-stop:visible');
+    const first = page.locator('.agenda-row').first();
+    await toggle.waitFor();
+    assert.ok(await first.evaluate(el => el.getBoundingClientRect().bottom + scrollY < 720));
+    assert.equal(await stops.count(), 0);
+    await toggle.tap();
+    assert.equal(await stops.count(), 12);
+    assert.match(await stops.last().innerText(), /第11号/);
+    await toggle.press('Enter');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    for (const [width, height] of [[768, 1024], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await toggle.isVisible(), false);
+      assert.equal(await stops.count(), 12);
+    }
+    await page.setViewportSize({ width: 360, height: 800 });
+    assert.equal(await stops.count(), 0);
+    await page.close();
+    pass('手机长地点轨迹可触摸展开、键盘收起，平板和桌面始终显示全部站点');
+  }
+
+  {
     const review = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     watch(review, '重读返回');
     await review.goto(BASE);
