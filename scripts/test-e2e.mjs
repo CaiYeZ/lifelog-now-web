@@ -3468,6 +3468,43 @@ try {
   await importContext.close();
   pass('另一页导入后拒绝已过期的整批原稿预览，重新核对后更新并保留历史');
 
+  {
+    const ctx = await browser.newContext();
+    const writer = await ctx.newPage();
+    const blocker = await ctx.newPage();
+    watch(writer, '编辑排队');
+    watch(blocker, '另一页持锁');
+    await blocker.goto(BASE);
+    await blocker.locator('#items-input').waitFor();
+    await writer.goto(BASE);
+    await writer.fill('#items-input', '原文');
+    await writer.press('#items-input', 'Control+Enter');
+    await writer.waitForFunction(() => document.querySelector('#items-input').value === '');
+    await writer.goto(BASE + '#/today');
+    await writer.locator('.agenda-row').click();
+    await writer.getByRole('button', { name: '修改', exact: true }).click();
+    const form = writer.locator('.edit-form');
+    const items = form.locator('textarea').first();
+    await items.fill('本次修改');
+    await blocker.evaluate(() => new Promise(ready => {
+      void navigator.locks.request('lifelog-write', () => new Promise(release => {
+        window.releaseEditLock = release;
+        ready(true);
+      }));
+    }));
+    await form.locator('.primary-button').click();
+    await writer.waitForFunction(async () =>
+      (await navigator.locks.query()).pending.some(lock => lock.name === 'lifelog-write'));
+    assert.equal(await form.locator('textarea:read-write, input:read-write, button:enabled').count(), 0);
+    await blocker.evaluate(() => window.releaseEditLock());
+    await writer.locator('.edit-form').waitFor({ state: 'detached' });
+    await writer.reload();
+    await writer.locator('.agenda-row').filter({ hasText: '本次修改' }).waitFor();
+    assert.equal(await writer.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('lifelog.entryEdit.v1.')).length), 0);
+    await ctx.close();
+    pass('跨页写锁排队时修改表单只读，不能误取消，保存后重开内容正确且无残余草稿');
+  }
+
   const editContext = await browser.newContext();
   const editor = await editContext.newPage();
   const peerEditor = await editContext.newPage();

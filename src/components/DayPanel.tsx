@@ -654,7 +654,7 @@ export function DayPanel({
                             <span className="backfill-badge" title="事后补记：记录时刻是所选的过去时刻">补记</span>
                           )}
                         </div>
-                        <button type="button" className="round-icon-button subtle" onClick={closeEdit} aria-label="取消修改">
+                        <button type="button" className="round-icon-button subtle" disabled={working} onClick={closeEdit} aria-label="取消修改">
                           <X size={17} />
                         </button>
                       </div>
@@ -666,6 +666,7 @@ export function DayPanel({
                         className="edit-items-input"
                         rows={Math.max(3, entry.items.length + 1)}
                         wrap="off"
+                        readOnly={working}
                         value={edit.items}
                         onChange={(event) => changeEdit('items', event.target.value)}
                       />
@@ -673,6 +674,7 @@ export function DayPanel({
                       <input
                         id={`edit-background-${entry.id}`}
                         type="text"
+                        readOnly={working}
                         value={edit.background}
                         onChange={(event) => changeEdit('background', event.target.value)}
                         placeholder="留空表示这条不附记背景"
@@ -681,6 +683,7 @@ export function DayPanel({
                       <input
                         id={`edit-location-${entry.id}`}
                         type="text"
+                        readOnly={working}
                         value={edit.location}
                         onChange={(event) => changeEdit('location', event.target.value)}
                       />
@@ -688,6 +691,7 @@ export function DayPanel({
                       <textarea
                         id={`edit-note-${entry.id}`}
                         rows={3}
+                        readOnly={working}
                         value={edit.note}
                         onChange={(event) => changeEdit('note', event.target.value)}
                         placeholder="可选"
@@ -697,7 +701,7 @@ export function DayPanel({
                         <p className="form-error" role="alert">这条记录已删除或已移出当天。请先复制草稿，再取消修改。</p>
                       ) : editError && <p className="form-error" role="alert">{editError}</p>}
                       <div className="edit-actions">
-                        <button type="button" className="soft-button" onClick={closeEdit}>取消</button>
+                        <button type="button" className="soft-button" disabled={working} onClick={closeEdit}>取消</button>
                         <button type="submit" className="primary-button compact-button" disabled={working || !!editMissing}>
                           <Check size={17} /> {working ? '保存中…' : '保存修改'}
                         </button>
