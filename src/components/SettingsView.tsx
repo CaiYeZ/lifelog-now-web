@@ -497,10 +497,15 @@ export function SettingsView({
           <button
             key={target}
             type="button"
-            onClick={() => document.getElementById(target)?.scrollIntoView({
-              behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-              block: 'start'
-            })}
+            aria-controls={target}
+            onClick={() => {
+              const section = document.getElementById(target);
+              section?.querySelector('h2')?.focus({ preventScroll: true });
+              section?.scrollIntoView({
+                behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+                block: 'start'
+              });
+            }}
           >
             {label}
           </button>
@@ -512,7 +517,7 @@ export function SettingsView({
           <div className="settings-card-head">
             <div className="settings-icon icon-terracotta"><Clock size={20} /></div>
             <div>
-              <h2>作息与称呼</h2>
+              <h2 tabIndex={-1}>作息与称呼</h2>
               <p>深夜仍算哪一天，由你的生活决定。</p>
             </div>
           </div>
@@ -557,7 +562,7 @@ export function SettingsView({
           <div className="settings-card-head">
             <div className="settings-icon icon-ochre"><BookOpen size={20} /></div>
             <div>
-              <h2>历史原稿 · 只读接入</h2>
+              <h2 tabIndex={-1}>历史原稿 · 只读接入</h2>
               <p>把原 Lifelogs 中<strong>还没有新版记录</strong>的日期作为只读原稿带入。已有记录的日期会跳过；不改写旧稿，也不改原目录。</p>
             </div>
             <span className="connection-pill"><span className="status-dot" /> 已保留 {api.legacyDocuments.length} 份</span>
@@ -620,7 +625,7 @@ export function SettingsView({
           <div className="settings-card-head">
             <div className="settings-icon icon-blue"><Cloud size={20} /></div>
             <div>
-              <h2>Google Drive 同步</h2>
+              <h2 tabIndex={-1}>Google Drive 同步</h2>
               <p>一条设备写一份快照，彼此合并；只请求 <code>drive.file</code> 权限，不接触 Drive 里的其他文件。</p>
             </div>
             <span className={`connection-pill ${api.connected ? 'is-connected' : ''}`}>
@@ -820,7 +825,7 @@ export function SettingsView({
           <div className="settings-card-head">
             <div className="settings-icon icon-moss"><Shield size={20} /></div>
             <div>
-              <h2>备份、Markdown 与恢复</h2>
+              <h2 tabIndex={-1}>备份、Markdown 与恢复</h2>
               <p>同步不是备份。定期把完整备份放到你自己保管的地方。</p>
             </div>
           </div>
@@ -934,7 +939,7 @@ export function SettingsView({
           <div className="settings-card-head">
             <div className="settings-icon icon-ochre"><Smartphone size={20} /></div>
             <div>
-              <h2>把「此刻」带在身上</h2>
+              <h2 tabIndex={-1}>把「此刻」带在身上</h2>
               <p>安卓安装后可离线打开。没有网络、电脑关机，都不影响你当场记下一笔。</p>
             </div>
           </div>

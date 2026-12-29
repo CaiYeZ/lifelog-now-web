@@ -624,6 +624,10 @@ try {
     const rect = target?.getBoundingClientRect();
     return rect !== undefined && rect.top >= 70 && rect.top < window.innerHeight * 0.8;
   });
+  assert.ok(await page.locator('#settings-backup h2').evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Tab');
+  assert.ok(await page.locator('#settings-backup .backup-actions button').first()
+    .evaluate(el => el === document.activeElement));
   const driveConfigToggle = page.locator('.drive-config-head button');
   assert.equal(await driveConfigToggle.getAttribute('aria-expanded'), 'true');
   await driveConfigToggle.click();
