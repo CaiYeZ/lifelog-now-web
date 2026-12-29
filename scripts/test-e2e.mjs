@@ -1991,10 +1991,14 @@ try {
   for (const tab of [desktopPage, peerPage]) {
     await tab.evaluate(() => {
       window.__reads = { all: 0, single: 0 };
+      window.__storesRead = [];
       const store = IDBObjectStore.prototype;
       const { getAll, get } = store;
       store.getAll = function (...args) {
-        if (this.name === 'entries' || this.name === 'legacyDocuments') window.__reads.all++;
+        if (this.name === 'entries' || this.name === 'legacyDocuments') {
+          window.__reads.all++;
+          window.__storesRead.push(this.name);
+        }
         return getAll.apply(this, args);
       };
       store.get = function (...args) {
@@ -2019,7 +2023,7 @@ try {
   await peerPage.locator('.composer-card button[type="submit"]').click();
   await toast(peerPage, '已保存在本机');
   await desktopPage.locator('.timeline-item').filter({ hasText: '第二个标签页接着写的' }).waitFor();
-  assert.equal(await peerPage.evaluate(() => window.__reads.all), 1);
+  assert.deepEqual(await peerPage.evaluate(() => window.__storesRead.sort()), ['entries', 'legacyDocuments']);
   assert.equal(await desktopPage.evaluate(() => window.__reads.all), 2);
   await desktopPage.evaluate(() => { window.__restoreReads(); });
   pass('首次保存不重读全库，另一页只读一条；缺少中间版本时自动重新加载');
@@ -3410,12 +3414,23 @@ try {
     await tab.locator('.legacy-import-preview').waitFor();
     return tab;
   };
+  const silentReader = await importContext.newPage();
+  watch(silentReader, '无广播原稿刷新');
+  await silentReader.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }));
+  await silentReader.goto(BASE + '#/today/2025-01-01');
+  await silentReader.locator('.empty-day').waitFor();
+  const resumeReader = async () => {
+    await silentReader.bringToFront();
+    await silentReader.evaluate(() => window.dispatchEvent(new Event('focus')));
+  };
   const manuscript = '@[附件](assets/a.pdf)\n\n@[未完成' + unfinished;
   const importer = await previewFolder(['之前预览的原稿', manuscript]);
   const otherImporter = await previewFolder(['另一个页面刚导入的原稿']);
   await otherImporter.getByText('确认导入 1 份').click();
   await toast(otherImporter, '历史原稿已保留');
   await importer.locator('#settings-legacy .connection-pill').filter({ hasText: '已保留 1 份' }).waitFor();
+  await resumeReader();
+  await silentReader.locator('.legacy-document').filter({ hasText: '另一个页面刚导入的原稿' }).waitFor();
   const pendingImport = () => importer.evaluate(() => localStorage.getItem('lifelog.pendingSaves.v1'));
   const initialCount = await pendingImport();
   await importer.getByText('确认导入 2 份').click();
@@ -3441,6 +3456,15 @@ try {
   assert.equal(imported[1].content, manuscript);
   await importer.goto(BASE + '#/today/2025-01-02');
   await importer.locator('.legacy-paragraph').filter({ hasText: '@[未完成' + unfinished }).waitFor();
+  await resumeReader();
+  await silentReader.locator('.legacy-document').filter({ hasText: '之前预览的原稿' }).waitFor();
+  await otherImporter.goto(BASE + '#/today/2025-01-01');
+  await otherImporter.locator('.legacy-delete-button').click();
+  await otherImporter.getByRole('button', { name: '确认删除' }).click();
+  await otherImporter.locator('.empty-day').waitFor();
+  await resumeReader();
+  await silentReader.locator('.empty-day').waitFor();
+  pass('缺少广播时恢复焦点能读到另一页新增、更新和删除的历史原稿');
   await importContext.close();
   pass('另一页导入后拒绝已过期的整批原稿预览，重新核对后更新并保留历史');
 

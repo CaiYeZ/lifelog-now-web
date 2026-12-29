@@ -285,12 +285,15 @@ export function useLifeLog() {
     const previous = localStorage.getItem(WRITE_KEY);
     const cached = navigator.locks && previous && lastWrite.current === previous;
     const writeId = advanceWriteId();
+    // A missed write may have changed either store. Do not publish a fresh
+    // token for a stale manuscript list when saving a single entry.
     const base = cached ? entriesRef.current : sortEntries(await repo.all());
+    if (!cached && navigator.locks) applyLegacyDocuments(await repo.allLegacyDocuments());
     return (entry: Entry) => {
       applyEntries(upsertSorted(base, entry), writeId);
       return { id: entry.id, previous, writeId };
     };
-  }, [applyEntries]);
+  }, [applyEntries, applyLegacyDocuments]);
 
   const saveRow = useCallback(async (repo: LifeLogRepository, entry: Entry) => {
     const publish = await prepareRow(repo);
@@ -768,6 +771,7 @@ export function useLifeLog() {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       return withWriteLock(async () => {
+        advanceWriteId();
         const plan = await repo.importLegacyIfCurrent(files, expected);
         if (!plan) {
           await refreshFromRepository();
@@ -795,6 +799,7 @@ export function useLifeLog() {
       const repo = repositoryRef.current;
       if (!repo) throw new Error('本机记录库尚未准备好。');
       return withWriteLock(async () => {
+        advanceWriteId();
         const next = await repo.deleteLegacyIfCurrent(base);
         if (!next) return false;
         applyLegacyDocuments(next);
