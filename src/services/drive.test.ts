@@ -133,6 +133,37 @@ function make(id: string, text: string, actor = 'A'): Entry {
 }
 
 describe('device-snapshot synchronization', () => {
+  it('replays verified peers and discards the cache on changes or failed persistence', async () => {
+    const remote = new MemoryRemote();
+    const raw = JSON.stringify(makeSyncSnapshot([make('row', 'peer', 'B')], 'B'));
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    const sha256Checksum = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+    const file = { folderId: 'one', id: 'peer', name: snapshotName('B'), version: '1', sha256Checksum };
+    remote.listSnapshots = async () => [file];
+    let reads = 0;
+    remote.download = async () => { reads++; return raw; };
+    const peerCache = new Map<string, string>();
+    const sync = (fail = false) => synchronizeSnapshots([], 'A', remote, {
+      peerCache,
+      onMerged: async () => { if (fail) throw new Error('storage'); }
+    });
+    await sync();
+    expect((await sync()).entries[0].id).toBe('row');
+    expect(reads).toBe(1);
+    file.version = '2';
+    await sync();
+    file.folderId = 'two';
+    await sync();
+    expect(reads).toBe(3);
+    await expect(sync(true)).rejects.toThrow('storage');
+    await sync();
+    expect(reads).toBe(4);
+    file.sha256Checksum = '0'.repeat(64);
+    await sync();
+    await sync();
+    expect(reads).toBe(6);
+  });
+
   it('propagates expired credentials during upload or peer download for reconnection', async () => {
     const remote = new MemoryRemote();
     const expired = new DriveRequestError('expired', 401);
@@ -326,7 +357,7 @@ describe('Google Drive REST adapter', () => {
     };
     const remote = new GoogleDriveRemote('token-123', 'Lifelog 同步', fetchMock);
     const listed = await remote.listSnapshots();
-    expect(listed).toEqual([{ id: 'f1', name: 'lifelog-device-A.json' }]);
+    expect(listed).toEqual([{ folderId: 'folder-1', id: 'f1', name: 'lifelog-device-A.json' }]);
     await remote.upload('lifelog-device-A.json', '{"ok":true}', 'f1');
     expect(calls.every((call) => call.authorization === 'Bearer token-123')).toBe(true);
     expect(

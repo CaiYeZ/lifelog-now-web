@@ -237,6 +237,7 @@ export function useLifeLog() {
   const syncingRef = useRef(false);
   const lastAutoPullRef = useRef(0);
   const tokenRef = useRef(initialToken);
+  const peerCache = useRef(new Map<string, string>());
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncWarnings, setSyncWarnings] = useState<string[]>([]);
   const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
@@ -319,6 +320,7 @@ export function useLifeLog() {
 
   const clearSession = useCallback(() => {
     tokenRef.current = null;
+    peerCache.current = new Map();
     setSession(null);
     try {
       sessionStorage.removeItem(TOKEN_KEY);
@@ -840,6 +842,7 @@ export function useLifeLog() {
         token = grant.accessToken;
         const next = { accessToken: token, expiresAt: Date.now() + grant.expiresIn * 1_000 };
         tokenRef.current = next;
+        peerCache.current = new Map();
         setSession(next);
         storeSessionToken(next, clientId, target.driveRevision);
       }
@@ -855,6 +858,7 @@ export function useLifeLog() {
       let result: SyncResult;
       try {
         result = await synchronizeSnapshots(entriesRef.current, deviceIdRef.current, remote, {
+          peerCache: peerCache.current,
           deviceName: target.deviceName,
           localLegacyDocuments: legacyDocumentsRef.current,
           onMerged: (merged, mergedLegacyDocuments) => withWriteLock(async () => {

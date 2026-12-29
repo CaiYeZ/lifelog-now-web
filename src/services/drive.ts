@@ -7,6 +7,9 @@ export interface RemoteFile {
   id: string;
   name: string;
   modifiedTime?: string;
+  folderId?: string;
+  version?: string;
+  sha256Checksum?: string;
   appProperties?: { lifelog?: string };
 }
 
@@ -36,6 +39,22 @@ export function snapshotName(deviceId: string): string {
 
 const SYNC_PREFIX = 'lifelog-device-';
 
+function peerKey(file: RemoteFile): string | undefined {
+  const { folderId, id, name, version, sha256Checksum } = file;
+  if (!folderId || !id || typeof version !== 'string' || !/^[1-9]\d*$/.test(version) ||
+      typeof sha256Checksum !== 'string' || !/^[a-f0-9]{64}$/.test(sha256Checksum)) return;
+  return JSON.stringify([folderId, id, name, version, sha256Checksum]);
+}
+
+async function matchesChecksum(raw: string, expected?: string): Promise<boolean> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === expected;
+  } catch {
+    return false; // Without Web Crypto, keep downloading normally.
+  }
+}
+
 /**
  * Offline capture never calls this. When online, each device only overwrites its own
  * snapshot file. Entries from every device are merged by revision, keeping conflicts.
@@ -45,6 +64,8 @@ export async function synchronizeSnapshots(
   deviceId: string,
   remote: SnapshotRemote,
   options: {
+    /** One browser authorization and target only. Never persisted. */
+    peerCache?: Map<string, string>;
     now?: number;
     deviceName?: string;
     localLegacyDocuments?: LegacyDocument[];
@@ -55,6 +76,12 @@ export async function synchronizeSnapshots(
     ) => Promise<Entry[] | { entries: Entry[]; legacyDocuments: LegacyDocument[] } | void>;
   } = {}
 ): Promise<SyncResult> {
+  // Consume the previous batch. Only a complete, durably merged sync seeds the next.
+  const cache = options.onMerged && options.peerCache;
+  const previous = new Map(cache);
+  cache?.clear();
+  const next = new Map<string, string>();
+  let remainingChars = 4_000_000;
   const files = await remote.listSnapshots();
   let merged = localEntries;
   let mergedLegacyDocuments = options.localLegacyDocuments ?? [];
@@ -66,9 +93,11 @@ export async function synchronizeSnapshots(
   const ownName = snapshotName(deviceId);
 
   for (const file of files) {
+    const key = cache && file.name !== ownName ? peerKey(file) : undefined;
+    const cached = key ? previous.get(key) : undefined;
     let raw: string;
     try {
-      raw = await remote.download(file.id);
+      raw = cached ?? await remote.download(file.id);
     } catch (error) {
       if (file.name === ownName || (error instanceof DriveRequestError && error.status === 401)) throw error;
       warnings.push(`${file.name} 读取失败，已跳过：${errorMessage(error)}`);
@@ -91,6 +120,13 @@ export async function synchronizeSnapshots(
       }
       warnings.push(`${file.name} 格式无法识别，已跳过`);
       continue;
+    }
+    // A file can change between listing and download. Never associate mismatched bytes.
+    if (key && parsed.deviceId !== deviceId && snapshotName(parsed.deviceId) === file.name &&
+        next.size < 16 && raw.length <= remainingChars &&
+        (cached !== undefined || await matchesChecksum(raw, file.sha256Checksum))) {
+      next.set(key, raw);
+      remainingChars -= raw.length;
     }
     if (file.name === ownName) ownFile = file;
     devices.set(parsed.deviceId, {
@@ -139,6 +175,7 @@ export async function synchronizeSnapshots(
   );
   try {
     await remote.upload(ownName, JSON.stringify(snapshot), ownFile?.id);
+    if (cache && !warnings.length) next.forEach((raw, key) => cache.set(key, raw));
     return {
       entries: merged,
       legacyDocuments: mergedLegacyDocuments,
@@ -235,7 +272,7 @@ export class GoogleDriveRemote implements SnapshotRemote {
     });
     const response = await this.check(
       await this.fetchImpl(`https://www.googleapis.com/drive/v3/files?${params}`, {
-        headers: this.headers()
+        cache: 'no-store', headers: this.headers()
       }),
       '查找同步文件夹'
     );
@@ -275,13 +312,13 @@ export class GoogleDriveRemote implements SnapshotRemote {
       const params = new URLSearchParams({
         q: `'${escapeQueryValue(folderId)}' in parents and trashed = false`,
         spaces: 'drive',
-        fields: 'nextPageToken,files(id,name,modifiedTime,appProperties)',
+        fields: 'nextPageToken,files(id,name,modifiedTime,appProperties,version,sha256Checksum)',
         pageSize: '1000'
       });
       if (pageToken) params.set('pageToken', pageToken);
       const response = await this.check(
         await this.fetchImpl(`https://www.googleapis.com/drive/v3/files?${params}`, {
-          headers: this.headers()
+          cache: 'no-store', headers: this.headers()
         }),
         '读取同步目录'
       );
@@ -290,7 +327,7 @@ export class GoogleDriveRemote implements SnapshotRemote {
         nextPageToken?: string;
       };
       for (const file of data.files ?? []) {
-        if (file.name.startsWith(SYNC_PREFIX) && file.name.endsWith('.json')) files.push(file);
+        if (file.name.startsWith(SYNC_PREFIX) && file.name.endsWith('.json')) files.push({ ...file, folderId });
       }
       pageToken = data.nextPageToken;
     } while (pageToken);
@@ -324,7 +361,7 @@ export class GoogleDriveRemote implements SnapshotRemote {
   private async downloadOnce(id: string): Promise<string> {
     const response = await this.check(
       await this.fetchImpl(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media`, {
-        headers: this.headers()
+        cache: 'no-store', headers: this.headers()
       }),
       '下载同步快照'
     );

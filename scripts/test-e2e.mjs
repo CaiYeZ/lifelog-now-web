@@ -3160,6 +3160,7 @@ try {
         generatedAt: Date.now(), entries: [], legacyDocuments: [] });
       const files = { mine: snapshot('mine'), peer: { ...snapshot('peer'), deviceGroup: '书房' }, old: snapshot('old') };
       window.peerSnapshot = files.peer;
+      window.reads = { mine: 0, peer: 0, old: 0 };
       window.writes = [];
       const original = window.fetch.bind(window);
       window.fetch = async (url, init) => {
@@ -3172,8 +3173,20 @@ try {
           window.writes.push(files.mine);
           return Response.json({ id: 'mine' });
         }
-        if (path.includes('alt=media')) return Response.json(files[path.split('?')[0].split('/').at(-1)]);
-        return Response.json({ files: Object.keys(files).map(id => ({ id, name: 'lifelog-device-' + id + '.json' })) });
+        if (path.includes('alt=media')) {
+          const id = path.split('?')[0].split('/').at(-1);
+          window.reads[id]++;
+          return Response.json(files[id]);
+        }
+        const fields = new URL(path).searchParams.get('fields');
+        const listed = Object.keys(files).map(id => ({ id, name: 'lifelog-device-' + id + '.json' }));
+        if (fields.includes('sha256Checksum') && fields.includes('version')) {
+          const bytes = new TextEncoder().encode(JSON.stringify(files.peer));
+          const digest = await crypto.subtle.digest('SHA-256', bytes);
+          listed[1].sha256Checksum = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+          listed[1].version = '1';
+        }
+        return Response.json({ files: listed });
       };
     });
     await tab.goto(BASE + '#/settings');
@@ -3201,6 +3214,10 @@ try {
     await sync.click();
     await tab.waitForFunction(() => window.writes.length === 2);
     await sync.waitFor();
+    await sync.click();
+    await tab.waitForFunction(() => window.writes.length === 3);
+    await sync.waitFor();
+    assert.deepEqual(await tab.evaluate(() => window.reads), { mine: 3, peer: 2, old: 3 });
     const uploaded = await tab.evaluate(() => window.writes.at(-1));
     assert.equal(uploaded.deviceId, 'mine');
     assert.ok(!('deviceGroup' in uploaded));
