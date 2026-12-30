@@ -1,37 +1,37 @@
 :root {
   color-scheme: light;
-  --paper: #f3eee4;
-  --paper-deep: #e9e0d0;
-  --card: #fffbf3;
-  --card-soft: rgba(255, 251, 243, 0.72);
-  --ink: #2c2a24;
-  --ink-soft: #49443a;
-  --muted: #5b5246;
-  --faint: #665c4e;
-  --line: rgba(69, 57, 41, 0.13);
-  --line-strong: rgba(69, 57, 41, 0.22);
-  --terracotta: #9b3e28;
-  --terracotta-dark: #803019;
-  --terracotta-soft: #f5e1d7;
-  --moss: #664a42;
-  --moss-soft: #ebe3e0;
-  --ochre: #7f551b;
-  --ochre-soft: #f4e8ce;
-  --blue: #3c637c;
-  --blue-soft: #e2edf3;
-  --danger: #a3392f;
-  --focus-ring: #9d482e;
-  --focus-halo: rgba(157, 72, 46, 0.16);
-  --focus-ring-on-dark: #ffd38e;
-  --focus-halo-on-dark: rgba(255, 211, 142, 0.2);
+  --paper: #f5f0e6;
+  --paper-deep: #ece7dc;
+  --card: #fffef7;
+  --card-soft: rgba(255, 254, 247, 0.85);
+  --ink: #2a2822;
+  --ink-soft: #454137;
+  --muted: #574f43;
+  --faint: #62594b;
+  --line: rgba(65, 54, 39, 0.14);
+  --line-strong: rgba(65, 54, 39, 0.20);
+  --terracotta: #943a24;
+  --terracotta-dark: #782b16;
+  --terracotta-soft: #f3dfd0;
+  --moss: #61463e;
+  --moss-soft: #e9e1dd;
+  --ochre: #785019;
+  --ochre-soft: #f2e6cc;
+  --blue: #385e75;
+  --blue-soft: #e0eaf0;
+  --danger: #9d362c;
+  --focus-ring: #95442b;
+  --focus-halo: rgba(149, 68, 43, 0.18);
+  --focus-ring-on-dark: #ffd08b;
+  --focus-halo-on-dark: rgba(255, 208, 139, 0.22);
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-card: 24px;
-  --sidebar: #292721;
-  --sidebar-ink: #f2eadc;
-  --shadow-sm: 0 3px 12px rgba(63, 47, 27, 0.06);
-  --shadow-md: 0 15px 45px rgba(67, 50, 28, 0.1), 0 2px 6px rgba(67, 50, 28, 0.06);
+  --sidebar: #26241e;
+  --sidebar-ink: #f0e8d7;
+  --shadow-sm: 0 2px 10px rgba(60, 45, 25, 0.07);
+  --shadow-md: 0 12px 36px rgba(63, 47, 27, 0.08), 0 1px 3px rgba(63, 47, 27, 0.05);
   --font-ui: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
   --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
   --font-number: Cambria, Georgia, "Times New Roman", serif;
@@ -134,7 +134,7 @@ button:disabled {
   z-index: -1;
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.26'/%3E%3C/svg%3E");
   mix-blend-mode: soft-light;
-  opacity: 0.22;
+  opacity: 0.14;
   content: "";
   pointer-events: none;
 }
@@ -184,9 +184,9 @@ button:disabled {
 
 .brand-copy strong {
   font-family: var(--font-serif);
-  font-size: 25px;
+  font-size: 24px;
   font-weight: 700;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.08em;
   line-height: 1.15;
 }
 
@@ -201,8 +201,8 @@ button:disabled {
 .side-nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 42px;
+  gap: 4px;
+  margin-top: 32px;
 }
 
 .side-nav-item {
@@ -7049,7 +7049,7 @@ body {
 
 .sidebar::after {
   display: block;
-  opacity: 0.085;
+  opacity: 0.065;
   mix-blend-mode: multiply;
 }
 
@@ -7258,6 +7258,31 @@ body {
   .month-card[aria-expanded="true"] {
     transform: none;
   }
+}
+
+/* Warm paper: refined touches — reduced noise, tighter spacing, stronger accents */
+.sidebar::after {
+  opacity: 0.065;
+}
+.sidebar-motto {
+  color: #5d4f41;
+  font-weight: 500;
+}
+.side-nav {
+  gap: 4px;
+}
+.day-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(90, 65, 35, 0.08), 0 10px 18px rgba(92, 64, 28, 0.1);
+}
+.entry-items li::marker {
+  color: rgba(148, 58, 36, 0.65);
+}
+.timeline-card:hover {
+  background: rgba(255, 253, 250, 0.94);
+}
+.search-result-text mark {
+  background: rgba(255, 224, 160, 0.85);
 }
 
 /* Keep both writing columns aligned: heading row and main sheet row share
@@ -9520,8 +9545,8 @@ body {
   padding: 30px 32px 28px;
   border: 1px solid var(--line);
   border-radius: 20px;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(20, 20, 20, 0.022), 0 14px 36px rgba(20, 20, 20, 0.038);
+  background: #fffdf8;
+  box-shadow: 0 1px 2px rgba(87, 59, 25, 0.03), 0 16px 38px rgba(93, 64, 28, 0.07);
 }
 
 .capture-view .paper-pin {
@@ -9542,13 +9567,15 @@ body {
   font-size: clamp(56px, 5.1vw, 76px);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.04em;
   line-height: 1.06;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .capture-view .big-clock small {
   margin-left: 8px;
-  color: var(--muted);
+  color: var(--terracotta);
+  font-family: var(--font-ui);
   font-size: 17px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -9590,7 +9617,7 @@ body {
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fafafa;
+  background: rgba(240, 232, 218, 0.52);
   gap: 4px;
 }
 
@@ -9605,7 +9632,7 @@ body {
 }
 
 .capture-view .mode-tab:hover {
-  background: #f2f3f2;
+  background: rgba(255, 252, 244, 0.72);
 }
 
 .capture-view .mode-tab strong {
