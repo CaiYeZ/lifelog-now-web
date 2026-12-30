@@ -214,6 +214,9 @@ export function parseSyncSnapshot(value: unknown): SyncSnapshot {
     ? value.deviceName.trim().slice(0, 80)
     : '';
   if (!Array.isArray(value.entries)) throw new InvalidBackupError('同步快照缺少 entries');
+  const preferences = value.preferences === undefined
+    ? undefined
+    : sanitizePreferences(value.preferences) ?? undefined;
   return {
     app: 'lifelog-now-sync',
     schema: 1,
@@ -224,7 +227,8 @@ export function parseSyncSnapshot(value: unknown): SyncSnapshot {
         ? timestamp(value, 'generatedAt', false)
         : Date.now(),
     entries: value.entries.map(parseEntry),
-    legacyDocuments: parseLegacyDocuments(value)
+    legacyDocuments: parseLegacyDocuments(value),
+    ...(preferences ? { preferences } : {})
   };
 }
 
@@ -249,7 +253,8 @@ export function makeSyncSnapshot(
   deviceId: string,
   now = Date.now(),
   legacyDocuments: LegacyDocument[] = [],
-  deviceName: string | null = null
+  deviceName: string | null = null,
+  preferences?: PortablePreferences
 ): SyncSnapshot {
   return {
     app: 'lifelog-now-sync',
@@ -258,6 +263,7 @@ export function makeSyncSnapshot(
     deviceName: deviceName?.trim().slice(0, 80) || null,
     generatedAt: now,
     entries: structuredClone(entries),
-    legacyDocuments: structuredClone(legacyDocuments)
+    legacyDocuments: structuredClone(legacyDocuments),
+    ...(preferences ? { preferences: structuredClone(preferences) } : {})
   };
 }

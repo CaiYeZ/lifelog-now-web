@@ -7,7 +7,7 @@ import {
   type LegacyImportBase,
   type ImportedLegacyFile
 } from '../domain/legacy';
-import { applyImportedPreferences } from '../domain/preferences';
+import { applyImportedPreferences, readPortablePreferences } from '../domain/preferences';
 import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
   normalizeSyncEvery,
@@ -23,6 +23,7 @@ import type {
   LegacyDocument,
   LocalSettings,
   LogDraft,
+  PortablePreferences,
   SyncDeviceInfo
 } from '../domain/types';
 import { backgroundKindOf } from '../domain/types';
@@ -913,8 +914,12 @@ export function useLifeLog() {
       });
       ensureCurrent();
       failedAutoSyncRef.current = null;
+      const { quickItemsAdded, commonLinksAdded } = result.preferencesAdded;
+      const prefsNote = quickItemsAdded || commonLinksAdded
+        ? `；同步常写 ${quickItemsAdded} 项、常用链接 ${commonLinksAdded} 个`
+        : '';
       setLastSyncSummary(
-        result.partialMessage ?? `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}`
+        result.partialMessage ?? `已同步 ${result.fileCount} 个设备快照 · ${result.conflicts ? `保留 ${result.conflicts} 处并行修改` : '没有冲突'}${prefsNote}`
       );
       return result;
     } catch (error) {
@@ -1031,3 +1036,4 @@ export function useLifeLog() {
 }
 
 export type LifeLogApi = ReturnType<typeof useLifeLog>;
+          localPreferences: readPortablePreferences(),

@@ -90,6 +90,8 @@ export interface SyncSnapshot {
   generatedAt: number;
   entries: Entry[];
   legacyDocuments: LegacyDocument[];
+  /** Portable preferences carried from this device; absent in snapshots made before this field was added. */
+  preferences?: PortablePreferences;
 }
 
 export interface SyncDeviceInfo {

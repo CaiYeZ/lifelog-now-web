@@ -1,7 +1,8 @@
 import { InvalidBackupError, makeSyncSnapshot, parseSyncSnapshot } from '../domain/backup';
 import { mergeLegacyDocuments } from '../domain/legacy';
 import { mergeCollections } from '../domain/merge';
-import type { Entry, LegacyDocument, SyncDeviceInfo } from '../domain/types';
+import { applyImportedPreferences } from '../domain/preferences';
+import type { Entry, LegacyDocument, PortablePreferences, SyncDeviceInfo } from '../domain/types';
 
 export interface RemoteFile {
   id: string;
@@ -31,6 +32,8 @@ export interface SyncResult {
   partialMessage?: string;
   uploadError?: string;
   devices: SyncDeviceInfo[];
+  /** Number of quick items and common links merged from peer snapshots into local preferences. */
+  preferencesAdded: { quickItemsAdded: number; commonLinksAdded: number };
 }
 
 export function snapshotName(deviceId: string): string {
@@ -69,6 +72,8 @@ export async function synchronizeSnapshots(
     now?: number;
     deviceName?: string;
     localLegacyDocuments?: LegacyDocument[];
+    /** Local preferences to embed in this device's snapshot. */
+    localPreferences?: PortablePreferences;
     /** Return the latest local data (it may have grown while downloading). */
     onMerged?: (
       entries: Entry[],
@@ -91,6 +96,8 @@ export async function synchronizeSnapshots(
   const devices = new Map<string, SyncDeviceInfo>();
   let ownFile: RemoteFile | undefined;
   const ownName = snapshotName(deviceId);
+  /** Preferences collected from peer snapshots (not from this device). */
+  const peerPreferences: PortablePreferences[] = [];
 
   for (const file of files) {
     const key = cache && file.name !== ownName ? peerKey(file) : undefined;
@@ -135,6 +142,10 @@ export async function synchronizeSnapshots(
       generatedAt: parsed.generatedAt,
       isCurrent: parsed.deviceId === deviceId
     });
+    // Collect preferences from every peer (not from this device's own snapshot).
+    if (parsed.deviceId !== deviceId && parsed.preferences) {
+      peerPreferences.push(parsed.preferences);
+    }
     const result = mergeCollections(merged, parsed.entries);
     merged = result.entries;
     changedLocal ||= result.changedLocal;
@@ -154,13 +165,32 @@ export async function synchronizeSnapshots(
     }
   }
 
+  // Merge preferences from all peer snapshots into local storage.
+  // applyImportedPreferences is additive (union); it never removes existing items.
+  let preferencesAdded: { quickItemsAdded: number; commonLinksAdded: number } = {
+    quickItemsAdded: 0,
+    commonLinksAdded: 0
+  };
+  for (const peerPrefs of peerPreferences) {
+    try {
+      const counts = applyImportedPreferences(peerPrefs);
+      preferencesAdded = {
+        quickItemsAdded: preferencesAdded.quickItemsAdded + counts.quickItemsAdded,
+        commonLinksAdded: preferencesAdded.commonLinksAdded + counts.commonLinksAdded
+      };
+    } catch {
+      // localStorage may be unavailable; preferences are non-critical, keep going.
+    }
+  }
+
   const syncTime = options.now ?? Date.now();
   const snapshot = makeSyncSnapshot(
     merged,
     deviceId,
     syncTime,
     mergedLegacyDocuments,
-    options.deviceName ?? null
+    options.deviceName ?? null,
+    options.localPreferences
   );
   devices.set(deviceId, {
     deviceId,
@@ -187,7 +217,8 @@ export async function synchronizeSnapshots(
         : undefined,
       fileCount: files.length,
       warnings,
-      devices: deviceList
+      devices: deviceList,
+      preferencesAdded
     };
   } catch (error) {
     // Let the caller discard expired credentials, just as for list/download.
@@ -201,7 +232,8 @@ export async function synchronizeSnapshots(
       fileCount: files.length,
       warnings,
       uploadError: errorMessage(error),
-      devices: deviceList
+      devices: deviceList,
+      preferencesAdded
     };
   }
 }
