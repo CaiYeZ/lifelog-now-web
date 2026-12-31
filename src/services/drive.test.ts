@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { makeSyncSnapshot } from '../domain/backup';
 import { createEntry } from '../domain/entries';
 import { createLegacyDocument } from '../domain/legacy';
 import { editEntry } from '../domain/merge';
-import type { Entry } from '../domain/types';
+import { COMMON_LINKS_KEY } from '../domain/commonLinks';
+import { QUICK_ITEMS_KEY } from '../domain/quickItems';
+import type { Entry, PortablePreferences } from '../domain/types';
 import {
   DriveRequestError,
   GoogleDriveRemote,
@@ -133,6 +135,46 @@ function make(id: string, text: string, actor = 'A'): Entry {
 }
 
 describe('device-snapshot synchronization', () => {
+  it('carries quick items and common links through snapshots and merges peers additively', async () => {
+    const remote = new MemoryRemote();
+    const memory = new Map<string, string>([
+      ['lifelog.captureTimelineOrder.v1', 'oldest'],
+      ['lifelog.lastBackgroundKind.v1', 'waiting']
+    ]);
+    const storage = {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => void memory.set(key, value),
+      removeItem: (key: string) => void memory.delete(key)
+    };
+    vi.stubGlobal('window', { localStorage: storage, dispatchEvent: () => true });
+    try {
+      const preferences: PortablePreferences = {
+        quickItems: ['跑步'],
+        commonLinks: [{ id: 'l1', label: '示例', url: 'https://example.com/' }],
+        captureTimelineOrder: 'newest',
+        backgroundKind: 'media',
+        customShoppingPlatforms: []
+      };
+      await synchronizeSnapshots([], 'A', remote, { localPreferences: preferences });
+      const uploaded = JSON.parse(remote.files.get(snapshotName('A'))!.content);
+      expect(uploaded.preferences.quickItems).toEqual(['跑步']);
+      expect(uploaded.preferences.commonLinks[0].url).toBe('https://example.com/');
+
+      const pulled = await synchronizeSnapshots([], 'B', remote);
+      expect(pulled.preferencesAdded).toEqual({ quickItemsAdded: 1, commonLinksAdded: 1 });
+      expect(JSON.parse(memory.get(QUICK_ITEMS_KEY)!)).toEqual(['跑步']);
+      expect(JSON.parse(memory.get(COMMON_LINKS_KEY)!)[0].label).toBe('示例');
+      // Device-local display choices are not overwritten by a peer snapshot.
+      expect(memory.get('lifelog.captureTimelineOrder.v1')).toBe('oldest');
+      expect(memory.get('lifelog.lastBackgroundKind.v1')).toBe('waiting');
+
+      const second = await synchronizeSnapshots([], 'B', remote);
+      expect(second.preferencesAdded).toEqual({ quickItemsAdded: 0, commonLinksAdded: 0 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('replays verified peers and discards the cache on changes or failed persistence', async () => {
     const remote = new MemoryRemote();
     const raw = JSON.stringify(makeSyncSnapshot([make('row', 'peer', 'B')], 'B'));

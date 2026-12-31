@@ -7,7 +7,11 @@ import {
   type LegacyImportBase,
   type ImportedLegacyFile
 } from '../domain/legacy';
-import { applyImportedPreferences, readPortablePreferences } from '../domain/preferences';
+import {
+  applyImportedPreferences,
+  PREFERENCES_EDITED_EVENT,
+  readPortablePreferences
+} from '../domain/preferences';
 import { sortEntries, upsertSorted } from '../domain/markdown';
 import {
   normalizeSyncEvery,
@@ -397,6 +401,12 @@ export function useLifeLog() {
     setPendingSaves(stored + Math.max(1, savedRecords));
     setDirtyFlag(true);
   }, [setPendingSaves, setDirtyFlag]);
+
+  useEffect(() => {
+    const onPreferencesEdited = () => markLocalChange(1);
+    window.addEventListener(PREFERENCES_EDITED_EVENT, onPreferencesEdited);
+    return () => window.removeEventListener(PREFERENCES_EDITED_EVENT, onPreferencesEdited);
+  }, [markLocalChange]);
 
   const applyBackground = useCallback(
     (next: ActiveBackground | null) => {
@@ -875,6 +885,7 @@ export function useLifeLog() {
           peerCache: peerCache.current,
           deviceName: target.deviceName,
           localLegacyDocuments: legacyDocumentsRef.current,
+          localPreferences: readPortablePreferences(),
           onMerged: (merged, mergedLegacyDocuments) => withWriteLock(async () => {
             ensureCurrent();
             const writeId = advanceWriteId();
@@ -1036,4 +1047,3 @@ export function useLifeLog() {
 }
 
 export type LifeLogApi = ReturnType<typeof useLifeLog>;
-          localPreferences: readPortablePreferences(),

@@ -47,7 +47,11 @@ import {
   parseStoredQuickItems,
   QUICK_ITEMS_KEY
 } from '../domain/quickItems';
-import { PREFERENCES_CHANGED_EVENT, PREFERENCE_KEYS } from '../domain/preferences';
+import {
+  notifyPreferencesEdited,
+  PREFERENCES_CHANGED_EVENT,
+  PREFERENCE_KEYS
+} from '../domain/preferences';
 import {
   formatPurchaseLine,
   shoppingPlatformStats
@@ -656,6 +660,7 @@ function ComposerForm({
     try {
       localStorage.setItem(QUICK_ITEMS_KEY, JSON.stringify(next));
       setQuickError('');
+      notifyPreferencesEdited();
     } catch {
       setQuickError('无法把这组常写保存在本机，请检查浏览器存储权限。');
     }
@@ -762,6 +767,7 @@ function ComposerForm({
       setLinkHelper({ ...linkHelper, error: '无法把常用链接保存在本机，请检查浏览器存储权限。', notice: '' });
       return;
     }
+    notifyPreferencesEdited();
     setCommonLinks(result.links);
     if (editing) setEditingCommonLinkId(null);
     setLinkHelper({
@@ -784,6 +790,7 @@ function ComposerForm({
     const next = removeCommonLink(commonLinks, id);
     try {
       localStorage.setItem(COMMON_LINKS_KEY, JSON.stringify(next));
+      notifyPreferencesEdited();
       setCommonLinks(next);
       if (editingCommonLinkId === id) {
         setEditingCommonLinkId(null);
@@ -825,6 +832,7 @@ function ComposerForm({
     const next = [...new Set([...customPlatforms, name])];
     setCustomPlatforms(next);
     localStorage.setItem(CUSTOM_PLATFORMS_KEY, JSON.stringify(next));
+    notifyPreferencesEdited();
     chooseShoppingPlatform(name);
     setCustomPlatformText('');
     setAddingPlatform(false);

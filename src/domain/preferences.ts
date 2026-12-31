@@ -20,6 +20,14 @@ export const PREFERENCE_KEYS = {
 } as const;
 
 export const PREFERENCES_CHANGED_EVENT = 'lifelog-preferences-changed';
+/** Fired only when the user edits shared preferences in this tab (not when sync imports them). */
+export const PREFERENCES_EDITED_EVENT = 'lifelog-preferences-edited';
+
+export function notifyPreferencesEdited(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PREFERENCES_EDITED_EVENT));
+  }
+}
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function cleanPlatforms(value: unknown): string[] {

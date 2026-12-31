@@ -1,7 +1,7 @@
 import { InvalidBackupError, makeSyncSnapshot, parseSyncSnapshot } from '../domain/backup';
 import { mergeLegacyDocuments } from '../domain/legacy';
 import { mergeCollections } from '../domain/merge';
-import { applyImportedPreferences } from '../domain/preferences';
+import { applyImportedPreferences, readPortablePreferences } from '../domain/preferences';
 import type { Entry, LegacyDocument, PortablePreferences, SyncDeviceInfo } from '../domain/types';
 
 export interface RemoteFile {
@@ -165,19 +165,26 @@ export async function synchronizeSnapshots(
     }
   }
 
-  // Merge preferences from all peer snapshots into local storage.
-  // applyImportedPreferences is additive (union); it never removes existing items.
+  // Merge peer preferences (quick items / common links / platforms) additively.
+  // Device-local display choices (timeline order, background kind) stay as they are.
   let preferencesAdded: { quickItemsAdded: number; commonLinksAdded: number } = {
     quickItemsAdded: 0,
     commonLinksAdded: 0
   };
+  let uploadPreferences = options.localPreferences;
   for (const peerPrefs of peerPreferences) {
     try {
-      const counts = applyImportedPreferences(peerPrefs);
+      const current = readPortablePreferences();
+      const counts = applyImportedPreferences({
+        ...peerPrefs,
+        captureTimelineOrder: current.captureTimelineOrder,
+        backgroundKind: current.backgroundKind
+      });
       preferencesAdded = {
         quickItemsAdded: preferencesAdded.quickItemsAdded + counts.quickItemsAdded,
         commonLinksAdded: preferencesAdded.commonLinksAdded + counts.commonLinksAdded
       };
+      uploadPreferences = readPortablePreferences();
     } catch {
       // localStorage may be unavailable; preferences are non-critical, keep going.
     }
@@ -190,7 +197,7 @@ export async function synchronizeSnapshots(
     syncTime,
     mergedLegacyDocuments,
     options.deviceName ?? null,
-    options.localPreferences
+    uploadPreferences
   );
   devices.set(deviceId, {
     deviceId,
